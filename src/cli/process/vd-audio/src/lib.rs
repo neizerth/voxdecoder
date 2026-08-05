@@ -5,6 +5,7 @@ pub mod config;
 pub mod error;
 pub mod input_decision;
 pub mod overwrite;
+pub mod participants;
 pub mod progress;
 pub mod runtime;
 
@@ -14,6 +15,7 @@ pub use input_decision::{
     MediaRef,
 };
 pub use overwrite::resolve_overwrite;
+pub use participants::{prompt_additional_participants, AdditionalParticipants};
 pub use runtime::{
     build_audio_request, build_meeting_request, cancel_job, cancel_status_lines, cancel_summary,
     job_events, job_status, job_table_rows, latest_active_job_id, list_artifacts, list_jobs,

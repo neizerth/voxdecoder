@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use vd_meeting::{
-    plan_job, BuildOptions, DiarizationEnabled, DiarizationPolicy, Gender, InputRole, InputSource,
-    KnownParticipant, MeetingModel, MeetingRequest, ParticipantConstraints, Participants,
+    plan_job, AgeBounds, BuildOptions, DiarizationEnabled, DiarizationPolicy, Gender, InputRole,
+    InputSource, KnownParticipant, MeetingModel, MeetingRequest, ParticipantConstraints,
+    Participants,
 };
 use vd_pipeline::{resolve_job, Capability};
 
@@ -87,6 +88,84 @@ fn room_plus_tracks_includes_room_transcript_and_timeline() {
     assert!(merge.options.get("mix").is_none());
 
     resolve_job(job).expect("planned Job must resolve");
+}
+
+#[test]
+fn known_participant_age_bounds_survive_into_merge_step_options() {
+    // Regression: known_to_arg used to serialize gender but silently drop age (child-voice
+    // hints use age.max as the "is a child" marker) — this must round-trip end to end.
+    let req = MeetingRequest {
+        working_dir: Some(PathBuf::from("/work")),
+        inputs: vec![
+            src(InputRole::Room, "meeting.wav", None),
+            src(InputRole::Participant, "timmy.wav", Some("timmy")),
+        ],
+        meeting: MeetingModel {
+            participants: Participants {
+                known: vec![KnownParticipant {
+                    id: Some("timmy".into()),
+                    name: Some("Timmy".into()),
+                    optional: false,
+                    constraints: ParticipantConstraints {
+                        gender: Some(Gender::Male),
+                        age: Some(AgeBounds {
+                            min: None,
+                            max: Some(12),
+                        }),
+                        ..Default::default()
+                    },
+                }],
+                expected: None,
+                constraints: None,
+            },
+            diarization: DiarizationPolicy {
+                enabled: DiarizationEnabled::Auto,
+            },
+            alignment: Default::default(),
+        },
+        output: Default::default(),
+    };
+
+    let job = plan_job(&req, &BuildOptions::default()).unwrap();
+    let merge = job
+        .leaf_steps()
+        .into_iter()
+        .find(|s| s.r#use == Capability::MeetingMerge)
+        .unwrap();
+
+    let known = merge
+        .options
+        .get("participants")
+        .and_then(|v| match v {
+            vd_pipeline::ArgValue::Map(m) => m.get("known"),
+            _ => None,
+        })
+        .and_then(|v| match v {
+            vd_pipeline::ArgValue::Map(m) => m.get("timmy"),
+            _ => None,
+        })
+        .and_then(|v| match v {
+            vd_pipeline::ArgValue::Map(m) => m.get("constraints"),
+            _ => None,
+        })
+        .expect("timmy constraints present");
+
+    let vd_pipeline::ArgValue::Map(constraints) = known else {
+        panic!("constraints must be a map, got {known:?}");
+    };
+    assert_eq!(
+        constraints.get("gender"),
+        Some(&vd_pipeline::ArgValue::String("male".into()))
+    );
+    let age = constraints.get("age").expect("age constraint present");
+    let vd_pipeline::ArgValue::Map(age_map) = age else {
+        panic!("age must be a map, got {age:?}");
+    };
+    assert_eq!(
+        age_map.get("max"),
+        Some(&vd_pipeline::ArgValue::Number(12.0))
+    );
+    assert!(age_map.get("min").is_none());
 }
 
 #[test]

@@ -166,9 +166,23 @@ fn known_to_arg(k: &KnownParticipant) -> ArgValue {
     if k.optional {
         m.insert("optional".into(), ArgValue::Bool(true));
     }
-    if let Some(g) = k.constraints.gender {
+    let has_gender = k.constraints.gender.is_some();
+    let has_age = k.constraints.age.is_some();
+    if has_gender || has_age {
         let mut c = BTreeMap::new();
-        c.insert("gender".into(), ArgValue::String(g.as_str().into()));
+        if let Some(g) = k.constraints.gender {
+            c.insert("gender".into(), ArgValue::String(g.as_str().into()));
+        }
+        if let Some(age) = &k.constraints.age {
+            let mut a = BTreeMap::new();
+            if let Some(v) = age.min {
+                a.insert("min".into(), ArgValue::Number(f64::from(v)));
+            }
+            if let Some(v) = age.max {
+                a.insert("max".into(), ArgValue::Number(f64::from(v)));
+            }
+            c.insert("age".into(), ArgValue::Map(a));
+        }
         m.insert("constraints".into(), ArgValue::Map(c));
     }
     ArgValue::Map(m)

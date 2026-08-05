@@ -9,7 +9,7 @@ pub mod planner;
 pub mod status;
 
 pub use model::{
-    AlignmentMode, AlignmentOptions, AlignmentReference, BuildOptions, CountBounds,
+    AgeBounds, AlignmentMode, AlignmentOptions, AlignmentReference, BuildOptions, CountBounds,
     DiarizationEnabled, DiarizationPolicy, ExecutorOptions, Gender, GroupConstraints, InputPurpose,
     InputRole, InputSource, KnownParticipant, MeetingModel, MeetingOutput, MeetingRequest,
     ParticipantConstraints, Participants, TranscribeDefaults,

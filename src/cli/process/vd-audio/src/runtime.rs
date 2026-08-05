@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use vd_srv::api::{resolve_endpoint, Endpoint, TransportKind};
 
 use crate::input_decision::MediaRef;
+use crate::participants::AdditionalParticipants;
 
 /// Resolve Runtime endpoint (simplified for I4).
 pub fn resolve_runtime_endpoint(
@@ -66,8 +67,9 @@ pub fn build_meeting_request(
     output_dir: Option<&PathBuf>,
     working_dir: Option<&PathBuf>,
     overwrite: bool,
+    extra_participants: Option<&AdditionalParticipants>,
 ) -> Value {
-    json!({
+    let mut req = json!({
         "inputs": inputs,
         "engine": asr.unwrap_or("gigaam"),
         "model": model,
@@ -76,7 +78,52 @@ pub fn build_meeting_request(
         "output_dir": output_dir,
         "working_dir": working_dir,
         "overwrite": overwrite,
-    })
+    });
+    if let Some(extra) = extra_participants {
+        req["meeting"] = json!({ "participants": participants_json(inputs_participant_count(&req), extra) });
+    }
+    req
+}
+
+fn inputs_participant_count(req: &Value) -> u32 {
+    req["inputs"].as_array().map(Vec::len).unwrap_or(0) as u32
+}
+
+/// Build `meeting.participants` — `expected` count (recorded tracks + the count hint) and
+/// `known[]` for any named extras (`optional: true`: no recorded track). See module docs on
+/// [`crate::participants`] for why gender/child only affect labeling, not diarization itself.
+fn participants_json(recorded_count: u32, extra: &AdditionalParticipants) -> Value {
+    let mut expected = json!({ "min": recorded_count + extra.count.min });
+    if let Some(max) = extra.count.max {
+        expected["max"] = json!(recorded_count + max);
+    }
+
+    let known: Vec<Value> = extra
+        .named
+        .iter()
+        .map(|p| {
+            let mut constraints = serde_json::Map::new();
+            if let Some(g) = p.gender {
+                constraints.insert("gender".into(), json!(g));
+            }
+            if p.is_child {
+                // 12 is a documented convention for "child" here, not a hard biological cutoff —
+                // see crate::participants module docs.
+                constraints.insert("age".into(), json!({ "max": 12 }));
+            }
+            let mut obj = json!({ "name": p.name, "optional": true });
+            if !constraints.is_empty() {
+                obj["constraints"] = Value::Object(constraints);
+            }
+            obj
+        })
+        .collect();
+
+    let mut participants = json!({ "expected": expected });
+    if !known.is_empty() {
+        participants["known"] = json!(known);
+    }
+    participants
 }
 
 /// Submit request to vd-srv.
@@ -633,9 +680,88 @@ mod tests {
             None,
             None,
             false,
+            None,
         );
         assert_eq!(req["inputs"].as_array().unwrap().len(), 2);
         assert_eq!(req["overwrite"], false);
+        assert!(req.get("meeting").is_none());
+    }
+
+    #[test]
+    fn build_meeting_request_with_extra_participants_count_only() {
+        use crate::participants::{AdditionalParticipants, CountHint};
+        let inputs = vec![
+            json!({"role": "room", "path": "mix.wav"}),
+            json!({"role": "participant", "path": "alice.wav"}),
+        ];
+        let extra = AdditionalParticipants {
+            count: CountHint {
+                min: 5,
+                max: Some(7),
+            },
+            named: Vec::new(),
+        };
+        let req = super::build_meeting_request(
+            inputs, None, None, None, None, None, None, false, Some(&extra),
+        );
+        // 2 recorded + hint(5-7) = 7-9.
+        assert_eq!(req["meeting"]["participants"]["expected"]["min"], 7);
+        assert_eq!(req["meeting"]["participants"]["expected"]["max"], 9);
+        assert!(req["meeting"]["participants"].get("known").is_none());
+    }
+
+    #[test]
+    fn build_meeting_request_with_named_extra_participants() {
+        use crate::participants::{AdditionalParticipants, CountHint, ExtraParticipant};
+        let inputs = vec![json!({"role": "room", "path": "mix.wav"})];
+        let extra = AdditionalParticipants {
+            count: CountHint {
+                min: 2,
+                max: Some(2),
+            },
+            named: vec![
+                ExtraParticipant {
+                    name: "Ivan".into(),
+                    gender: Some("male"),
+                    is_child: false,
+                },
+                ExtraParticipant {
+                    name: "Timmy".into(),
+                    gender: Some("male"),
+                    is_child: true,
+                },
+            ],
+        };
+        let req = super::build_meeting_request(
+            inputs, None, None, None, None, None, None, false, Some(&extra),
+        );
+        let known = req["meeting"]["participants"]["known"].as_array().unwrap();
+        assert_eq!(known.len(), 2);
+        assert_eq!(known[0]["name"], "Ivan");
+        assert_eq!(known[0]["optional"], true);
+        assert_eq!(known[0]["constraints"]["gender"], "male");
+        assert!(known[0]["constraints"].get("age").is_none());
+        assert_eq!(known[1]["name"], "Timmy");
+        assert_eq!(known[1]["constraints"]["age"]["max"], 12);
+    }
+
+    #[test]
+    fn build_meeting_request_unnamed_no_gender_has_no_constraints() {
+        use crate::participants::{AdditionalParticipants, CountHint, ExtraParticipant};
+        let inputs = vec![json!({"role": "room", "path": "mix.wav"})];
+        let extra = AdditionalParticipants {
+            count: CountHint { min: 1, max: None },
+            named: vec![ExtraParticipant {
+                name: "Someone".into(),
+                gender: None,
+                is_child: false,
+            }],
+        };
+        let req = super::build_meeting_request(
+            inputs, None, None, None, None, None, None, false, Some(&extra),
+        );
+        let known = req["meeting"]["participants"]["known"].as_array().unwrap();
+        assert!(known[0].get("constraints").is_none());
     }
 
     #[test]

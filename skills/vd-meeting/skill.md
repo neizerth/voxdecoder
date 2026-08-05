@@ -53,11 +53,12 @@ If both a file and a URL appear for the **same** input, ask which one to use (XO
    - per-speaker tracks → `role: participant` + `participant: <id>` — `path` or `url`
    - accompanying docs/materials → `role: context` — **`path` / `uri` only** (no `url`)
 3. Infer **speaker gender** from names in filenames (or known participant labels) when the user’s prompt does not state it (see **Gender**). Confirm uncertain guesses before execute.
-4. If a **shared mix** and **participant tracks** both exist, ask how to use the mix (**Choices UX**, numbered) — see **Mix + tracks**:
+4. Ask whether the conversation had **participants beyond the recorded tracks** — see **Participants beyond recorded tracks**. Optional; one short question, skippable.
+5. If a **shared mix** and **participant tracks** both exist, ask how to use the mix (**Choices UX**, numbered) — see **Mix + tracks**:
    1. Diarize on mix
    2. Align to mix without diarize (recommended if they decline diarize)
    3. Tracks only (ignore mix)
-5. Preprocess **speed** (shorter ASR wall time; timestamps remapped via TimeMap):
+6. Preprocess **speed** (shorter ASR wall time; timestamps remapped via TimeMap):
    - **Default: 1× (no speedup)** → **omit** `speed` unless the user picks otherwise.
    - Always show a **numbered choice list** with the default marked (see **Choices UX**):
      1. **1× / no speedup** (default) → omit `speed`
@@ -65,11 +66,11 @@ If both a file and a URL appear for the **same** input, ask which one to use (XO
      3. **2.0×** → `speed: 2.0`
      4. **2.2×** → `speed: 2.2`
    - Prefer 1× for quality (punctuation, rare words, meeting dialogue). Speedup trades quality for wall time.
-6. Confirm the assembled `inputs` + meeting model + speed with the user (include URLs, mix mode, any `subtitles` choices).
-7. **Artifact output location** (see section below) — **required** absolute `working_dir` / `output.dir` = conversation project folder. **Refuse** `execute: true` if unset or if it would land in the VoxDecoder checkout while the chat project is elsewhere.
-8. **Prior run / leftovers** (see section below) — if intermediates or meeting artifacts already exist next to the media **or** in the chosen output dir, ask overwrite vs continue **before** execute.
-9. Call `process_meeting` with `execute: true` only after confirmation. When using the default, **omit** `speed` (do not pass `2.0`). Pass `overwrite: true` only when the user chose a fresh reprocess. Always pass absolute `working_dir` (and `output.dir` when set).
-10. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
+7. Confirm the assembled `inputs` + meeting model + speed with the user (include URLs, mix mode, any `subtitles` choices).
+8. **Artifact output location** (see section below) — **required** absolute `working_dir` / `output.dir` = conversation project folder. **Refuse** `execute: true` if unset or if it would land in the VoxDecoder checkout while the chat project is elsewhere.
+9. **Prior run / leftovers** (see section below) — if intermediates or meeting artifacts already exist next to the media **or** in the chosen output dir, ask overwrite vs continue **before** execute.
+10. Call `process_meeting` with `execute: true` only after confirmation. When using the default, **omit** `speed` (do not pass `2.0`). Pass `overwrite: true` only when the user chose a fresh reprocess. Always pass absolute `working_dir` (and `output.dir` when set).
+11. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
 
 ## Artifact output location
 
@@ -138,6 +139,37 @@ The tool's `name` is a single field used **as both** the `participant` id and (f
 **For URL-only inputs**, no basename → ask the user for `role` / `participant` / `gender` explicitly instead of guessing.
 
 **Context materials** (`role: context`): Documents and non-media for **vd-assets**. Prefer `inputs[].role: context` with `path`, **or** top-level MCP `docs: /path/to/folder`. Never set `url` on context inputs — Runtime rejects it. If user pastes notes in chat (no file): write to `./.voxdecoder/context/notes.md` and pass as `docs`. Do not put PDF/DOCX binary contents in chat.
+
+## Participants beyond recorded tracks
+
+A meeting recording often has fewer **tracks** than actual **people in the room** — a mix plus two lapel tracks, but five people spoke. Ask one short question after classifying the recorded inputs:
+
+> Were there other participants in the conversation besides the ones above?
+
+If **no** (the common case), move on — do not ask anything further.
+
+If **yes**, ask how many **more** (beyond the recorded tracks), accepting any of:
+
+- an exact number: `4`
+- a range: `5-7`
+- an open-ended lower bound: `8+`
+
+→ `meeting.participants.expected: { min, max }` — **min/max here already include the recorded tracks**, not just the extra count (recorded-track count + the hint).
+
+Then, **optionally**, offer to name any of the unrecorded ones, comma-separated, format `Name[:tag]`:
+
+- tag is one or more of: `m` male, `f` female, `c` child — freely combined (`m`, `f`, `c`, `mc`, `fc`)
+- no tag = gender/child both unknown
+- example: `Ivan:m, Maria:fc, Alex`
+
+→ each becomes `meeting.participants.known[]` with `optional: true` (no recorded track) and `constraints.gender` / `constraints.age` (`age: { max: 12 }` is the convention for the child marker — not a clinical cutoff, just how "child" is represented on the wire; there is no separate boolean field).
+
+**Both parts are optional and skippable** — do not block on this question, do not re-ask if the user ignores it.
+
+**Say what this is actually for, honestly:**
+
+- The **count** (`expected`) is the one part that can plausibly help diarization itself — real backends (pyannote/NeMo) accept a speaker-count hint directly in their clustering step. Not wired to `vd-diarize` yet (stub only today), but worth collecting regardless since the schema already carries it.
+- **Gender/child** (`known[].constraints`) do **not** feed the diarization algorithm — pyannote/NeMo cluster on voice embeddings, not declared demographics. Their value is downstream: once a diarized voice is matched to a person, gender/child give the transcript the right name and pronoun. **Do not tell the user gender improves diarization accuracy** — it doesn't, today. See [ADR 0019](../../docs/adr/0019-unrecorded-participant-hints.md).
 
 ## Mix + tracks
 

@@ -7,8 +7,8 @@ use vd_audio::{
     build_audio_request, build_meeting_request, cancel_job, cancel_status_lines,
     classify_and_confirm_inputs, collect_media_files, decide, job_events, job_status,
     job_table_rows, latest_active_job_id, list_artifacts, list_jobs, parse_duration_secs,
-    poll_job, prompt_for_decision, prune_jobs, resolve_overwrite, submit_request, AudioError,
-    Decision, MediaRef,
+    poll_job, prompt_additional_participants, prompt_for_decision, prune_jobs, resolve_overwrite,
+    submit_request, AudioError, Decision, MediaRef,
 };
 use vd_progress::{Progress, ProgressMode};
 
@@ -181,6 +181,8 @@ fn run_meeting(
 
     let inputs =
         classify_and_confirm_inputs(&paths, input, output).map_err(AudioError::Other)?;
+    let extra_participants = prompt_additional_participants(input, output)
+        .map_err(AudioError::Usage)?;
     let overwrite = resolve_overwrite_for(cli, files, working_dir, input, output)?;
     let inputs_vec = inputs
         .as_array()
@@ -195,6 +197,7 @@ fn run_meeting(
         cli.output_dir.as_ref(),
         working_dir,
         overwrite,
+        extra_participants.as_ref(),
     );
     submit_and_report(cli, endpoint, "plan.meeting", "meeting", request)
 }
