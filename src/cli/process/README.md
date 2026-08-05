@@ -51,10 +51,14 @@ vd-preprocess    ← preprocess (CLI ≡ capability; filter graph required)
 vd-assets        ← prepare-context
 vd-diarize       ← diarize (CLI ≡ capability)
 vd-postprocess   ← postprocess (CLI ≡ capability; recipe graphs required)
+
+vd-audio         ← unified local entrypoint; submits to vd-srv (plan.audio /
+                   plan.meeting), does not build or run a Job itself (ADR 0018)
 ```
 
 | CLI | Role | Spec |
 |-----|------|------|
+| `vd-audio` | Unified local entrypoint — classifies inputs, decides single/meeting/batch, submits to `vd-srv` | [vd-audio/](vd-audio/) ([readme](vd-audio/README.md), [cli](vd-audio/cli.md)) — **proposed**, [ADR 0018](../../../docs/adr/0018-vd-audio-unified-runtime-entrypoint.md) |
 | `vd-pipeline` | Universal Job Executor (+ CLI Job builder for single-source cleanup) | [vd-pipeline/](vd-pipeline/) ([cli](vd-pipeline/cli.md), [structure](vd-pipeline/STRUCTURE.md)) |
 | `vd-url` | Online media **importer** → Audio / Metadata / Subtitle (`use: import-url`, planned) | [vd-url/](vd-url/) ([readme](vd-url/README.md), [cli](vd-url/cli.md), [structure](vd-url/STRUCTURE.md)) |
 | `vd-preprocess` | Media **filter graph** → prepared media (`use: preprocess`) | [vd-preprocess/](vd-preprocess/) ([readme](vd-preprocess/README.md), [cli](vd-preprocess/cli.md), [structure](vd-preprocess/STRUCTURE.md)) |
@@ -70,6 +74,8 @@ Transcribe: [../transcribe/](../transcribe/). Fix: [../fix/README.md](../fix/REA
 Platform ADR (DAG, TimeMap, unified artifacts): [`docs/adr/0001-platform-refactoring-plan.md`](../../../docs/adr/0001-platform-refactoring-plan.md).
 
 ```bash
+vd-audio recording.wav                          # unified entrypoint (submits to vd-srv)
+vd-audio ./meeting-tracks/                       # multiple files → asks meeting or batch
 vd-url run -i 'https://youtu.be/XXXXXXXXXXX' --subtitles prefer
 vd-pipeline run --source-type url -i 'https://youtu.be/XXXXXXXXXXX'
 vd-pipeline run -i meeting.ogg --docs ./docs
