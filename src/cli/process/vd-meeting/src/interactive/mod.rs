@@ -27,15 +27,12 @@ pub fn show_wizard(
     // Classify each file by its basename.
     let classified = vd_classify::classify_inputs(&media_paths);
 
-    // Build menu items: label = "{role} {name} [{gender}]"
+    // Build menu items: label = "{role} {name} [{gender}]", guessed genders get a "?" flag
+    // so the user notices they're a heuristic, not a confident match, and should double-check.
     let mut menu_items: Vec<MenuItem<ClassifyState>> = classified
         .into_iter()
         .map(|c| {
-            let gender_str = match c.gender {
-                Some(g) => format!("{:?}", g),
-                None => "?".to_string(),
-            };
-            let label = format!("{:?} {} [{}]", c.role, c.name, gender_str);
+            let label = format_label(c.role, &c.name, c.gender, c.gender_guessed);
             MenuItem::new(ClassifyState::from_classified(c), label)
         })
         .collect();
@@ -47,13 +44,7 @@ pub fn show_wizard(
 
     let outcome = vd_pipeline::interactive::run(
         &mut menu_items,
-        |state| {
-            let gender_str = match state.gender {
-                Some(g) => format!("{:?}", g),
-                None => "?".to_string(),
-            };
-            format!("{:?} {} [{}]", state.role, state.name, gender_str)
-        },
+        |state| format_label(state.role, &state.name, state.gender, state.gender_guessed),
         edit_input,
         &mut stdin_lock,
         &mut stdout,
@@ -87,6 +78,25 @@ pub fn show_wizard(
     Ok((inputs, context_path))
 }
 
+/// Render a menu label; a guessed (unconfirmed) gender gets a trailing `?`.
+fn format_label(
+    role: vd_classify::Role,
+    name: &str,
+    gender: Option<vd_classify::Gender>,
+    gender_guessed: bool,
+) -> String {
+    // Room recordings never have a gender — omit the bracket entirely rather than show `[?]`.
+    if role == vd_classify::Role::Room {
+        return format!("{:?} {}", role, name);
+    }
+    let gender_str = match gender {
+        Some(g) if gender_guessed => format!("{:?}?", g),
+        Some(g) => format!("{:?}", g),
+        None => "?".to_string(),
+    };
+    format!("{:?} {} [{}]", role, name, gender_str)
+}
+
 /// Working state for one classified input during menu editing.
 #[derive(Debug, Clone)]
 struct ClassifyState {
@@ -94,6 +104,10 @@ struct ClassifyState {
     role: vd_classify::Role,
     name: String,
     gender: Option<vd_classify::Gender>,
+    /// `true` when `gender` is an unconfirmed heuristic guess (see
+    /// [`vd_classify::ClassifiedInput::gender_guessed`]) — cleared once the user accepts or
+    /// edits the item, since at that point it's confirmed.
+    gender_guessed: bool,
 }
 
 impl ClassifyState {
@@ -103,6 +117,7 @@ impl ClassifyState {
             role: c.role,
             name: c.name,
             gender: c.gender,
+            gender_guessed: c.gender_guessed,
         }
     }
 
@@ -177,6 +192,8 @@ fn parse_edit_string(s: &str, state: &mut ClassifyState) -> Result<(), String> {
                         "?" | "unknown" | "none" => None,
                         other => return Err(format!("unknown gender: {other}")),
                     };
+                    // User-stated gender is confirmed by definition, not a guess anymore.
+                    state.gender_guessed = false;
                 }
                 other => return Err(format!("unknown field: {other}")),
             }
@@ -197,7 +214,7 @@ fn collect_media_files(working_dir: Option<&std::path::Path>) -> Result<Vec<Path
                 if path.is_file() {
                     if let Some(name) = path.file_name() {
                         let name_str = name.to_string_lossy();
-                        if !name_str.starts_with('.') && is_media_file(&path) {
+                        if !name_str.starts_with('.') && vd_classify::is_media_file(&path) {
                             files.push(path);
                         }
                     }
@@ -211,22 +228,11 @@ fn collect_media_files(working_dir: Option<&std::path::Path>) -> Result<Vec<Path
     Ok(files)
 }
 
-/// Check if a file has a media extension.
-fn is_media_file(path: &std::path::Path) -> bool {
-    const MEDIA_EXTS: &[&str] = &[
-        "wav", "mp3", "m4a", "ogg", "opus", "flac", "aac", "wma", "aiff", "mp4", "mkv",
-        "mov", "webm", "avi", "flv", "mpeg", "mpg",
-    ];
-
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| MEDIA_EXTS.contains(&ext.to_lowercase().as_str()))
-        .unwrap_or(false)
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vd_classify::is_media_file;
 
     #[test]
     fn parse_edit_role_only() {
@@ -235,6 +241,7 @@ mod tests {
             role: vd_classify::Role::Participant,
             name: "Alice".into(),
             gender: None,
+            gender_guessed: false,
         };
         parse_edit_string("role=room", &mut state).unwrap();
         assert_eq!(state.role, vd_classify::Role::Room);
@@ -248,11 +255,25 @@ mod tests {
             role: vd_classify::Role::Room,
             name: "mix".into(),
             gender: None,
+            gender_guessed: false,
         };
         parse_edit_string("role=participant,name=Игорь,gender=male", &mut state).unwrap();
         assert_eq!(state.role, vd_classify::Role::Participant);
         assert_eq!(state.name, "Игорь");
         assert_eq!(state.gender, Some(vd_classify::Gender::Male));
+    }
+
+    #[test]
+    fn parse_edit_gender_clears_guessed_flag() {
+        let mut state = ClassifyState {
+            path: PathBuf::from("test.wav"),
+            role: vd_classify::Role::Participant,
+            name: "Ксения".into(),
+            gender: Some(vd_classify::Gender::Female),
+            gender_guessed: true,
+        };
+        parse_edit_string("gender=female", &mut state).unwrap();
+        assert!(!state.gender_guessed);
     }
 
     #[test]
@@ -262,6 +283,7 @@ mod tests {
             role: vd_classify::Role::Participant,
             name: "test".into(),
             gender: None,
+            gender_guessed: false,
         };
         parse_edit_string("gender=f", &mut state).unwrap();
         assert_eq!(state.gender, Some(vd_classify::Gender::Female));
@@ -277,6 +299,7 @@ mod tests {
             role: vd_classify::Role::Participant,
             name: "Alice".into(),
             gender: None,
+            gender_guessed: false,
         };
         let err = parse_edit_string("role=unknown", &mut state);
         assert!(err.is_err());
@@ -289,6 +312,7 @@ mod tests {
             role: vd_classify::Role::Participant,
             name: "Alice".into(),
             gender: None,
+            gender_guessed: false,
         };
         let err = parse_edit_string("unknown=value", &mut state);
         assert!(err.is_err());
@@ -301,6 +325,7 @@ mod tests {
             role: vd_classify::Role::Room,
             name: "mix".into(),
             gender: None,
+            gender_guessed: false,
         };
         let input = state.to_input_source();
         assert_eq!(input.role, InputRole::Room);
@@ -315,6 +340,7 @@ mod tests {
             role: vd_classify::Role::Participant,
             name: "alice".into(),
             gender: Some(vd_classify::Gender::Female),
+            gender_guessed: false,
         };
         let input = state.to_input_source();
         assert_eq!(input.role, InputRole::Participant);
@@ -346,6 +372,7 @@ mod tests {
                 role: vd_classify::Role::Participant,
                 name: "alice".into(),
                 gender: Some(vd_classify::Gender::Female),
+                gender_guessed: false,
             },
             "participant alice [Female]".to_string(),
         )];
@@ -364,5 +391,39 @@ mod tests {
 
         assert_eq!(outcome, MenuOutcome::Accepted);
         assert_eq!(items.len(), 1);
+    }
+
+    #[test]
+    fn format_label_confident_gender_has_no_marker() {
+        let label = format_label(
+            vd_classify::Role::Participant,
+            "Владимир",
+            Some(vd_classify::Gender::Male),
+            false,
+        );
+        assert_eq!(label, "Participant Владимир [Male]");
+    }
+
+    #[test]
+    fn format_label_guessed_gender_has_question_mark() {
+        let label = format_label(
+            vd_classify::Role::Participant,
+            "Ксения",
+            Some(vd_classify::Gender::Female),
+            true,
+        );
+        assert_eq!(label, "Participant Ксения [Female?]");
+    }
+
+    #[test]
+    fn format_label_unknown_gender_shows_bare_question_mark() {
+        let label = format_label(vd_classify::Role::Participant, "Alex", None, false);
+        assert_eq!(label, "Participant Alex [?]");
+    }
+
+    #[test]
+    fn format_label_room_omits_gender_bracket() {
+        let label = format_label(vd_classify::Role::Room, "Merged", None, false);
+        assert_eq!(label, "Room Merged");
     }
 }

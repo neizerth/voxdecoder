@@ -5,7 +5,7 @@ use vd_pipeline::Job;
 
 use crate::engine::Engine;
 use crate::plan::{plan_audio, plan_meeting, wants_execute, AudioRequest, MeetingPlanRequest};
-use crate::store::{Priority, RestartPolicy};
+use crate::store::{JobStatus, Priority, RestartPolicy};
 
 use super::rpc::{code, ErrorObject, Request, Response};
 
@@ -55,6 +55,7 @@ pub fn handle(engine: &Engine, req: Request) -> Option<Response> {
                 .map(|ev| serde_json::to_value(ev).unwrap_or_default())
         }),
         "job.logs" => job_logs(engine, req.params.as_ref()),
+        "job.prune" => job_prune(engine, req.params.as_ref()),
         "queue.status" => engine
             .list()
             .map(|jobs| queue_view(&jobs))
@@ -220,6 +221,41 @@ fn job_logs(engine: &Engine, params: Option<&Value>) -> Result<Value, ErrorObjec
     engine
         .logs(id, stderr)
         .map(|t| json!({"text": t}))
+        .map_err(|e| ErrorObject::application(e.to_string()))
+}
+
+/// Queue cleanup: delete terminal jobs (default: completed/failed/cancelled), optionally
+/// restricted to a status subset and/or a minimum age. `execute` defaults to `false` —
+/// unlike `plan.audio`/`plan.meeting`'s "execute by default" convention, a delete needs an
+/// explicit opt-in; absent that, this is a preview of what *would* be removed.
+fn job_prune(engine: &Engine, params: Option<&Value>) -> Result<Value, ErrorObject> {
+    let statuses = match params.and_then(|p| p.get("statuses")).and_then(Value::as_array) {
+        Some(arr) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for v in arr {
+                let s = v
+                    .as_str()
+                    .ok_or_else(|| ErrorObject::invalid_params("statuses must be strings"))?;
+                out.push(
+                    JobStatus::parse(s)
+                        .ok_or_else(|| ErrorObject::invalid_params(format!("unknown status: {s}")))?,
+                );
+            }
+            out
+        }
+        None => vec![JobStatus::Completed, JobStatus::Failed, JobStatus::Cancelled],
+    };
+    let older_than_secs = params
+        .and_then(|p| p.get("older_than_secs"))
+        .and_then(Value::as_u64);
+    let execute = params
+        .and_then(|p| p.get("execute"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    engine
+        .prune(&statuses, older_than_secs, execute)
+        .map(|jobs| json!({"jobs": jobs, "execute": execute}))
         .map_err(|e| ErrorObject::application(e.to_string()))
 }
 

@@ -1,0 +1,21 @@
+[package]
+name = "vd-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Shared terminal UX: arrow-key select with numbered-prompt fallback"
+publish = false
+
+[lib]
+name = "vd_cli"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+crossterm = "0.28"
+atty = "0.2"
+
+[dev-dependencies]

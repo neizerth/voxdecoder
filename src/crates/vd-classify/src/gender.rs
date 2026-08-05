@@ -69,6 +69,38 @@ fn is_male_russian(name: &str) -> bool {
     MALE.contains(&name)
 }
 
+/// Guess gender by Russian given-name suffix when [`infer_gender`]'s explicit lookup lists
+/// don't cover the name. Unlike `infer_gender`, this is a heuristic, not a confident match —
+/// callers must surface it to the user for confirmation (e.g. the `--interactive` wizard),
+/// never apply it silently.
+///
+/// Rule: names ending in `-а`/`-я` are female in Russian, with a fixed set of well-known male
+/// exceptions (`Никита`, `Илья` is already in the confident list, `Кузьма`, `Фома`, `Савва`,
+/// diminutives like `Лёва`/`Дима`/`Гоша` etc.). Anything else (consonant endings, `-ь`,
+/// non-Cyrillic) returns `None` — no guess, not even a weak one.
+pub fn guess_gender_by_suffix(given_name: &str) -> Option<Gender> {
+    if given_name.is_empty() {
+        return None;
+    }
+    let lower = given_name.to_lowercase();
+
+    const MALE_EXCEPTIONS: &[&str] = &[
+        "никита", "кузьма", "кузя", "фома", "савва", "лёва", "лева", "дима", "гоша", "жора",
+        "вова", "вася", "петя", "костя", "толя", "боря", "гриша", "юра", "серёжа", "сережа",
+        "коля", "ваня",
+    ];
+    if MALE_EXCEPTIONS.contains(&lower.as_str()) {
+        return Some(Gender::Male);
+    }
+
+    let mut chars = lower.chars();
+    let last = chars.next_back()?;
+    match last {
+        'а' | 'я' => Some(Gender::Female),
+        _ => None,
+    }
+}
+
 fn lookup_english(name: &str) -> Option<Gender> {
     const FEMALE: &[&str] = &[
         "mary", "susan", "karen", "nancy", "lisa", "betty", "margaret", "sandra", "ashley",
@@ -109,5 +141,45 @@ mod tests {
         assert_eq!(infer_gender("Alex"), None);
         assert_eq!(infer_gender("Саша"), None);
         assert_eq!(infer_gender("Женя"), None);
+    }
+
+    #[test]
+    fn guess_by_suffix_female_a_ending() {
+        // Not in infer_gender's explicit lists — suffix heuristic must catch it.
+        assert_eq!(infer_gender("Ксения"), None);
+        assert_eq!(guess_gender_by_suffix("Ксения"), Some(Gender::Female));
+    }
+
+    #[test]
+    fn guess_by_suffix_female_ya_ending() {
+        assert_eq!(guess_gender_by_suffix("Согдиана"), Some(Gender::Female));
+    }
+
+    #[test]
+    fn guess_by_suffix_male_exception_nikita() {
+        // Ends in -а but is a well-known male name.
+        assert_eq!(guess_gender_by_suffix("Никита"), Some(Gender::Male));
+    }
+
+    #[test]
+    fn guess_by_suffix_male_exception_diminutive() {
+        assert_eq!(guess_gender_by_suffix("Вова"), Some(Gender::Male));
+        assert_eq!(guess_gender_by_suffix("Дима"), Some(Gender::Male));
+    }
+
+    #[test]
+    fn guess_by_suffix_consonant_ending_returns_none() {
+        assert_eq!(guess_gender_by_suffix("Владимир"), None);
+        assert_eq!(guess_gender_by_suffix("Игорь"), None);
+    }
+
+    #[test]
+    fn guess_by_suffix_empty_returns_none() {
+        assert_eq!(guess_gender_by_suffix(""), None);
+    }
+
+    #[test]
+    fn guess_by_suffix_non_cyrillic_returns_none() {
+        assert_eq!(guess_gender_by_suffix("Alex"), None);
     }
 }

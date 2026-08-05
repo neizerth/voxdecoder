@@ -570,14 +570,15 @@ fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
         let text_id = format!("{speaker_id}.text");
         let is_mix = mix_text_ids.contains(&text_id)
             || mix_text_ids.contains(speaker_id)
-            || speaker_id.eq_ignore_ascii_case("room");
+            || is_mix_branch_label(speaker_id);
         // Mix residual must never keep display name "room" — attribute later.
         let speaker = if is_mix {
             speaker_id.clone()
         } else {
             display(speaker_id)
         };
-        if !is_mix {
+        // Never put mix branch ids into the participant roster.
+        if !is_mix && !is_mix_branch_label(&speaker) {
             let name = speaker.clone();
             if !participant_ids.iter().any(|p| p == &name) {
                 participant_ids.push(name);
@@ -636,6 +637,9 @@ fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
     scrub_mix_branch_labels(&mut mix_residual, &participant_turns, &participant_ids);
     let mut turns = participant_turns;
     turns.extend(mix_residual);
+    // Final pass: any leftover `room`/`merged` on *all* turns (including wrongly
+    // classified participant tracks) → real participant name. Never ship mix ids.
+    finalize_meeting_speakers(&mut turns, timeline.as_ref(), &participant_ids);
     turns.sort_by(|a, b| {
         a.start_sec
             .partial_cmp(&b.start_sec)
@@ -648,15 +652,19 @@ fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
         let mut seen = BTreeMap::new();
         let mut ordered = Vec::new();
         for name in &participant_ids {
+            if is_mix_branch_label(name) {
+                continue;
+            }
             if seen.insert(name.clone(), ()).is_none() {
                 ordered.push(name.clone());
             }
         }
         // Include residual-attributed names that weren't on a text track.
         for t in &turns {
-            if seen.insert(t.speaker.clone(), ()).is_none()
-                && !is_mix_branch_label(&t.speaker)
-            {
+            if is_mix_branch_label(&t.speaker) {
+                continue;
+            }
+            if seen.insert(t.speaker.clone(), ()).is_none() {
                 ordered.push(t.speaker.clone());
             }
         }
@@ -1009,7 +1017,64 @@ fn subtract_mix_covered_by_participants(
 }
 
 fn is_mix_branch_label(label: &str) -> bool {
-    label.eq_ignore_ascii_case("room") || label.eq_ignore_ascii_case("merged")
+    let t = label.trim();
+    t.eq_ignore_ascii_case("room")
+        || t.eq_ignore_ascii_case("merged")
+        || t.eq_ignore_ascii_case("mix")
+        || t.eq_ignore_ascii_case("all")
+}
+
+/// Final safety net (ADR 0016): no mix branch id may survive into the artifact.
+///
+/// Covers the hole where room ASR was mis-classified as a participant track
+/// (`is_mix` miss) — scrub on `mix_residual` alone never sees those turns.
+fn finalize_meeting_speakers(
+    turns: &mut [crate::meeting_artifact::MeetingTurn],
+    timeline: Option<&crate::meeting_artifact::SpeakerTimeline>,
+    participant_names: &[String],
+) {
+    let names: Vec<String> = participant_names
+        .iter()
+        .filter(|n| !is_mix_branch_label(n))
+        .cloned()
+        .collect();
+    if names.is_empty() {
+        for turn in turns.iter_mut() {
+            if is_mix_branch_label(&turn.speaker) {
+                turn.speaker = "Unknown".into();
+            }
+        }
+        return;
+    }
+
+    // Treat mix-labeled turns as residual; real participant turns are the ground truth.
+    let participant_turns: Vec<crate::meeting_artifact::MeetingTurn> = turns
+        .iter()
+        .filter(|t| !is_mix_branch_label(&t.speaker))
+        .cloned()
+        .collect();
+    let mut residual: Vec<crate::meeting_artifact::MeetingTurn> = turns
+        .iter()
+        .filter(|t| is_mix_branch_label(&t.speaker))
+        .cloned()
+        .collect();
+    if residual.is_empty() {
+        return;
+    }
+
+    attribute_mix_residual(&mut residual, timeline, &participant_turns, &names);
+    scrub_mix_branch_labels(&mut residual, &participant_turns, &names);
+
+    let mut residual_iter = residual.into_iter();
+    for turn in turns.iter_mut() {
+        if is_mix_branch_label(&turn.speaker) {
+            if let Some(fixed) = residual_iter.next() {
+                *turn = fixed;
+            } else {
+                turn.speaker = residual_fallback_name(&participant_turns, &names);
+            }
+        }
+    }
 }
 
 /// Relabel mix residual: never keep `room` / mix branch id in the artifact.
@@ -2039,6 +2104,50 @@ mod tests {
         }];
         scrub_mix_branch_labels(&mut turns, &participants, &["Владимир".into(), "Николай".into()]);
         assert_eq!(turns[0].speaker, "Николай");
+    }
+
+    #[test]
+    fn finalize_rewrites_room_misclassified_as_participant() {
+        // Hole: room ASR landed in participant_turns (is_mix miss). Residual scrub
+        // never saw it — final pass must still map room → failed track (Николай).
+        let mut turns = vec![
+            crate::meeting_artifact::MeetingTurn {
+                speaker: "Владимир".into(),
+                start_sec: 0.0,
+                end_sec: 10.0,
+                text: "а".repeat(400),
+            },
+            crate::meeting_artifact::MeetingTurn {
+                speaker: "Николай".into(),
+                start_sec: 37120.0,
+                end_sec: 37121.0,
+                text: "Д.".into(),
+            },
+            crate::meeting_artifact::MeetingTurn {
+                speaker: "room".into(),
+                start_sec: 0.0,
+                end_sec: 20.0,
+                text: "Николай, привет! О, ты выздоровел!".into(),
+            },
+            crate::meeting_artifact::MeetingTurn {
+                speaker: "room".into(),
+                start_sec: 20.0,
+                end_sec: 40.0,
+                text: "Сейчас мне надо твой план открыть.".into(),
+            },
+        ];
+        finalize_meeting_speakers(
+            &mut turns,
+            None,
+            &["Владимир".into(), "Николай".into(), "room".into()],
+        );
+        assert!(turns.iter().all(|t| !is_mix_branch_label(&t.speaker)));
+        let roomish: Vec<_> = turns
+            .iter()
+            .filter(|t| t.text.contains("привет") || t.text.contains("план"))
+            .collect();
+        assert_eq!(roomish.len(), 2);
+        assert!(roomish.iter().all(|t| t.speaker == "Николай"));
     }
 
     #[test]

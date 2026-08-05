@@ -510,22 +510,48 @@ fn dev_init(
     Ok(())
 }
 
+/// Binaries `vdctl link` puts on PATH. vdctl is mandatory (bootstraps itself);
+/// the rest are best-effort — a missing build just gets a warning, not a hard failure.
+const LINKED_BINARIES: &[&str] = &["vdctl", "vd-audio"];
+
 fn link_cmd(workspace: Option<&Path>, cfg: &PlatformConfig) -> Result<(), Error> {
     let ws = workspace
         .map(Path::to_path_buf)
         .or_else(|| cfg.workspace.clone())
         .or_else(|| resolve::detect(cfg).ok().and_then(|p| p.workspace));
-    let source = crate::link::resolve_source(ws.as_deref(), Some(cfg.build.as_str()));
-    let result = crate::link::link_vdctl(&source)?;
-    if result.changed {
-        eprintln!("Linked {} → {}", source.display(), result.dest.display());
-    } else {
-        eprintln!(
-            "Already linked {} → {}",
-            source.display(),
-            result.dest.display()
-        );
+
+    for (i, &binary) in LINKED_BINARIES.iter().enumerate() {
+        let mandatory = i == 0;
+        let source = crate::link::resolve_binary_source(binary, ws.as_deref(), Some(cfg.build.as_str()));
+        match crate::link::link_binary(&source, binary) {
+            Ok(result) => {
+                if result.changed {
+                    eprintln!("Linked {} → {}", source.display(), result.dest.display());
+                } else {
+                    eprintln!(
+                        "Already linked {} → {}",
+                        source.display(),
+                        result.dest.display()
+                    );
+                }
+            }
+            Err(e) if mandatory => return Err(e),
+            Err(e) => eprintln!("Skipped {}: {}", binary, e),
+        }
     }
+
+    // Drop leftover capability CLI links so PATH only has the public pair (ADR 0018 G).
+    match crate::link::unlink_stale_binaries(LINKED_BINARIES) {
+        Ok(removed) => {
+            for path in &removed {
+                if let Some(name) = path.file_name() {
+                    eprintln!("Unlinked {}", name.to_string_lossy());
+                }
+            }
+        }
+        Err(e) => eprintln!("Warning: stale PATH cleanup failed: {e}"),
+    }
+
     let bin_dir = crate::link::user_bin_dir();
     // Never suggest exporting a directory that is already on PATH.
     if crate::link::is_on_path(&bin_dir) {

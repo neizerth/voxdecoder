@@ -38,6 +38,28 @@ fn create_and_load() {
 }
 
 #[test]
+fn remove_deletes_job_directory() {
+    let dir = TempDir::new().unwrap();
+    let store = JobStore::open(dir.path()).unwrap();
+    let rec = store
+        .create(sample_job(), Priority::Normal, RestartPolicy::Resume)
+        .unwrap();
+    assert!(store.job_dir(&rec.id).exists());
+
+    store.remove(&rec.id).unwrap();
+
+    assert!(!store.job_dir(&rec.id).exists());
+    assert!(store.load(&rec.id).is_err());
+}
+
+#[test]
+fn remove_unknown_id_is_not_an_error() {
+    let dir = TempDir::new().unwrap();
+    let store = JobStore::open(dir.path()).unwrap();
+    store.remove("job-does-not-exist").unwrap();
+}
+
+#[test]
 fn parallel_meeting_branches_do_not_chain_depends_on() {
     let dir = TempDir::new().unwrap();
     let store = JobStore::open(dir.path()).unwrap();

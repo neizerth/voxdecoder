@@ -143,6 +143,16 @@ impl JobStore {
         Ok(out)
     }
 
+    /// Permanently delete a job's directory (record, events, logs, artifacts index).
+    /// Idempotent — removing an id that's already gone is not an error.
+    pub fn remove(&self, id: &str) -> Result<(), StoreError> {
+        let dir = self.job_dir(id);
+        if !dir.exists() {
+            return Ok(());
+        }
+        fs::remove_dir_all(&dir).map_err(|e| StoreError::Io(e.to_string()))
+    }
+
     pub fn append_event(&self, id: &str, event: EventRecord) -> Result<(), StoreError> {
         let path = self.job_dir(id).join("events.ndjson");
         let mut f = OpenOptions::new()
@@ -393,4 +403,30 @@ pub fn now_rfc3339() -> String {
         .unwrap_or_default();
     // Compact UTC-ish stamp for persistence (not full RFC3339 tz).
     format!("{}.{:03}Z", dur.as_secs(), dur.subsec_millis())
+}
+
+/// Parse a [`now_rfc3339`]-shaped stamp (`{epoch_secs}.{millis}Z`) back into epoch seconds.
+pub fn parse_epoch_secs(raw: &str) -> Option<f64> {
+    raw.trim_end_matches('Z').parse::<f64>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_epoch_secs_roundtrips_now_rfc3339() {
+        let stamp = now_rfc3339();
+        assert!(parse_epoch_secs(&stamp).is_some(), "{stamp}");
+    }
+
+    #[test]
+    fn parse_epoch_secs_rejects_garbage() {
+        assert_eq!(parse_epoch_secs("not-a-timestamp"), None);
+    }
+
+    #[test]
+    fn parse_epoch_secs_known_value() {
+        assert_eq!(parse_epoch_secs("1785940708.498Z"), Some(1785940708.498));
+    }
 }

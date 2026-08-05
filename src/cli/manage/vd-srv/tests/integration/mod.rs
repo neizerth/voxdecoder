@@ -4,6 +4,7 @@
 
 mod grpc_observe;
 mod http_observe;
+mod prune;
 
 use std::thread;
 use std::time::Duration;

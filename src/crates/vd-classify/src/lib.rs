@@ -20,9 +20,22 @@ mod mix;
 mod strip;
 
 pub use classify::classify_inputs;
-pub use gender::{infer_gender, Gender};
+pub use gender::{guess_gender_by_suffix, infer_gender, Gender};
 pub use mix::is_mix_token;
 pub use strip::strip_basename_noise;
+
+/// Check if a file has a recognized media extension.
+pub fn is_media_file(path: &std::path::Path) -> bool {
+    const MEDIA_EXTS: &[&str] = &[
+        "wav", "mp3", "m4a", "ogg", "opus", "flac", "aac", "wma", "aiff", "mp4", "mkv",
+        "mov", "webm", "avi", "flv", "mpeg", "mpg",
+    ];
+
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| MEDIA_EXTS.contains(&ext.to_lowercase().as_str()))
+        .unwrap_or(false)
+}
 
 use std::path::PathBuf;
 
@@ -50,4 +63,9 @@ pub struct ClassifiedInput {
     pub name: String,
     /// `None` when not confidently inferable — callers must not guess further, only ask.
     pub gender: Option<Gender>,
+    /// `true` when `gender` came from [`guess_gender_by_suffix`] (a heuristic) rather than
+    /// [`infer_gender`]'s explicit lookup (a confident match). Callers presenting this to a
+    /// user (e.g. the `--interactive` wizard) must flag guessed genders for confirmation
+    /// instead of silently accepting them.
+    pub gender_guessed: bool,
 }

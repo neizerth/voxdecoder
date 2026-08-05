@@ -105,3 +105,42 @@ Generalize `src/cli/manage/vdctl/src/link.rs`:
 - [ ] `vd-audio` with `vd-srv` not running fails fast with an actionable message (`vdctl up`), never silently starts a daemon.
 - [ ] `vdctl dev init` / `vdctl link` place `vdctl` and `vd-audio` on `PATH` in one pass; `resolve_source`/`link_binary` are generic over binary name, not `vdctl`-hardcoded. `vd-pipeline`/`vd-meeting` are deliberately not linked.
 - [ ] `vd-audio --dry-run` / `--json` match the output-contract conventions `vdctl`'s thin-CLI philosophy already establishes.
+
+## Implementation tasks (I1–I9)
+
+Every task's definition of done includes unit tests for its new logic — a task is not complete on `cargo build` alone. This project has already shipped a completely broken function once on compile-only verification (`prune.rs`'s `parse_duration()` in ADR 0017 — see that ADR's Implementation status section). Do not commit — leave changes in the working tree. Do not batch tasks; finish one, move to the next. **I9 (review) runs only after I1–I8 are all done**, over the whole diff at once, not per-task.
+
+**I1 — Crate scaffold + workspace registration**
+Add `"src/cli/process/vd-audio"` to root `Cargo.toml` `members` (and `default-members`, matching how `vd-pipeline`/`vd-meeting` are listed). New `Cargo.toml`: binary `vd-audio`, deps `vd-srv` (path, for `api::{resolve_endpoint, call}`), `vd-classify`, `vd-pipeline` (path — **only** for `vd_pipeline::interactive::{run, MenuItem, MenuOutcome}**, never its `Executor`/`exec` module), `clap`, `serde`, `serde_json`, `atty`. `src/lib.rs` + `src/main.rs` + `src/cli/mod.rs` skeleton with `clap`-derived `RunArgs`/`ConfigArgs`, positional inputs, `--meeting`/`--batch` as mutually exclusive.
+Tests required: CLI parsing (mirror `vd-pipeline`'s `tests/unit/cli.rs` shape) — shorthand positional-inserts-run, `--meeting`+`--batch` conflict → exit 2, `--dry-run`+`--json` combination.
+
+**I2 — Input collection + single/meeting/batch decision**
+Implement the decision table from `cli.md` (`# Single vs. meeting vs. batch`). Move `is_media_file`/media-extension list out of `vd-meeting/src/interactive/mod.rs` into a shared location (`vd-classify`, since both `vd-meeting` and `vd-audio` need it) — update `vd-meeting` to use the shared version instead of its private copy, don't duplicate the extension list a third time.
+Tests required: every row of the decision table (0 args/cwd scan, 1 file, N files + `--meeting`, N files + `--batch`, N files + neither), shared `is_media_file` still passes `vd-meeting`'s existing tests after the move.
+
+**I3 — Ambiguity prompt**
+When inputs are ambiguous (N files, no flag, nothing forces a choice): show a two-option terminal prompt via `vd_pipeline::interactive::run` — meeting vs. batch. Non-TTY / EOF stdin with no flag set must **exit 2** with a message telling the user to pass `--meeting` or `--batch` explicitly — never guess.
+Tests required: mocked-stdin happy path for both choices (`Cursor`, mirroring `vd_pipeline::interactive::run`'s own test pattern), EOF-aborts-with-exit-2.
+
+**I4 — Runtime client + request builders**
+`resolve_endpoint` wrapper matching `vdctl`/`vd-mcp`'s precedence (`--transport`/`--socket`/`--tcp` flags > `VD_TRANSPORT`/`VD_SOCKET`/`VD_TCP` env > config > `auto`) — read `vd-mcp/src/client/mod.rs::resolve` as the reference, don't reinvent the precedence order. `build_audio_request(path, &RunArgs) -> AudioRequest` and `build_meeting_request(&[ClassifiedInput], &RunArgs) -> MeetingPlanRequest` (field shapes: `vd-srv/src/plan/*.rs` — `AudioRequest`, `MeetingPlanRequest`, `MeetingInput`; `ClassifiedInput` → `MeetingInput` mapping is direct, both have `role`/`path`/`participant`-shaped fields already).
+Tests required: request-builder field mapping from representative `RunArgs` (including optional fields left `None` when unset), endpoint precedence ordering (flag beats env beats config beats default — table-driven test over all four sources).
+
+**I5 — Classification + confirm menu for the meeting path**
+Reuse the classify → `MenuItem` → `vd_pipeline::interactive::run` → edit-string-parsing flow `vd-meeting/src/interactive/mod.rs` already implements — **do not** re-derive it from scratch by reading only `cli.md`'s summary. Since `vd-audio` must not link `vd-meeting` as a library (ADR Decision C), either (a) extract the classify+menu+edit-parsing logic shared between the two into a small new module in `vd-classify` (preferred — keeps both callers in sync) or (b) accept the duplication explicitly and say why in a comment. Flag which you chose in the final review.
+Tests required: same coverage `vd-meeting/src/interactive/mod.rs`'s existing test module has (edit-string parsing valid/invalid, `ClassifiedInput`→state→`MeetingInput` conversion) — don't skip because "already tested elsewhere" if the logic got duplicated rather than shared.
+
+**I6 — Submit, poll, report**
+`plan.audio`/`plan.meeting` via `vd_srv::api::call(&endpoint, method, params)` with `execute: !dry_run`. On `--dry-run`: print the returned `job` field, exit 0, **no polling**. On real submit: poll `job.status(id)` at a fixed interval until a terminal state, rendering `--progress` output from the Job Store's step reports; on success call `artifact.list(id)` and print paths; on failure print `job.events(id)`'s tail. Endpoint unreachable on the *first* call → exit 4 with exactly `Runtime not reachable. Start it: vdctl up` (matches Success Criteria wording — don't paraphrase it differently in code vs. docs).
+Tests required: need an injectable RPC layer to test this without a real `vd-srv` running — define a small trait (mirror how `vd_pipeline::exec::Binder` makes the Executor testable with a stub) so poll-loop terminal-state detection, dry-run-never-polls, and the exact unreachable-endpoint message are all unit-testable. Do not skip this task's tests because "needs a live server" — that's exactly why the trait indirection exists.
+
+**I7 — Config subcommand**
+`vd-audio config list/get/set/path` — keys `asr` (default `gigaam`), `progress` (default `text`), `transport` (default `auto`). Mirror `vd-pipeline`/`vd-meeting`'s existing `config` command implementation and tests, don't design a new shape.
+Tests required: same coverage pattern as `vd-pipeline`'s/`vd-meeting`'s existing config tests (get/set roundtrip, default when unset, `$VD_AUDIO_CONFIG` override).
+
+**I8 — Generalize `vdctl link`**
+`src/cli/manage/vdctl/src/link.rs`: `resolve_source(workspace, prefer, bin_name: &str)` and rename `link_vdctl` → `link_binary(source, dest_name: &str)`, both parameterized instead of hardcoding `"vdctl"`. `link_cmd()` in `cli/mod.rs` iterates exactly `["vdctl", "vd-audio"]` — not `vd-pipeline`/`vd-meeting` (ADR Decision G, revised down from the original four-binary draft). Preserve today's error message shape (`"{bin} binary not found at {path}\nBuild first: cargo build -p {bin}"`) per binary, not just for `vdctl`.
+Tests required: existing `link.rs` tests (`path_membership_detects_existing_entry`, etc.) still pass with the parameterized signatures; add a test that `link_cmd`'s two-binary list is exactly `["vdctl", "vd-audio"]` (regression guard against silently re-adding `vd-pipeline`/`vd-meeting` later).
+
+**I9 — Review (after I1–I8, once, over the whole diff)**
+Full read-through against this ADR's Decisions A–H and Success Criteria — not just "does it compile." Specifically check: (a) I5's shared-vs-duplicated classify/menu logic decision was actually followed through and both call sites still pass their tests; (b) I6's unreachable-endpoint message matches the ADR's exact wording; (c) I8's linked-binary list is exactly two, not reverted to include `vd-pipeline`/`vd-meeting`; (d) no task's tests were deleted or swapped out to make a failure go away instead of the underlying code being fixed — this has happened before in this project (see `[[haiku-delegation-risk]]`) and is the single most important thing to check for. Report findings; do not silently fix-and-move-on without flagging what was wrong.

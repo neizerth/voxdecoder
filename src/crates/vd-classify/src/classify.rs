@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{infer_gender, is_mix_token, strip_basename_noise, ClassifiedInput, Role};
+use crate::{guess_gender_by_suffix, infer_gender, is_mix_token, strip_basename_noise, ClassifiedInput, Role};
 
 /// Propose a classification for each of `paths`.
 ///
@@ -39,16 +39,23 @@ fn classify_one(path: &Path) -> Option<ClassifiedInput> {
     } else {
         Role::Participant
     };
-    let gender = if role == Role::Participant {
-        infer_gender(&name)
+    let (gender, gender_guessed) = if role == Role::Participant {
+        match infer_gender(&name) {
+            Some(g) => (Some(g), false),
+            None => match guess_gender_by_suffix(&name) {
+                Some(g) => (Some(g), true),
+                None => (None, false),
+            },
+        }
     } else {
-        None
+        (None, false)
     };
     Some(ClassifiedInput {
         path: path.to_path_buf(),
         role,
         name,
         gender,
+        gender_guessed,
     })
 }
 
@@ -67,5 +74,49 @@ mod tests {
         assert_eq!(out[0].role, Role::Room);
         assert_eq!(out[1].role, Role::Participant);
         assert_eq!(out[1].name, "Игорь");
+    }
+
+    #[test]
+    fn merged_timestamped_file_is_room() {
+        let paths = vec![PathBuf::from("Merged 20260804 1400.mp3")];
+        let out = classify_inputs(&paths);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].role, Role::Room);
+        assert_eq!(out[0].name, "Merged");
+        assert_eq!(out[0].gender, None);
+        assert!(!out[0].gender_guessed);
+    }
+
+    #[test]
+    fn named_timestamped_file_is_participant() {
+        let paths = vec![PathBuf::from("Владимир 20260731 1131.mp3")];
+        let out = classify_inputs(&paths);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].role, Role::Participant);
+        assert_eq!(out[0].name, "Владимир");
+        assert_eq!(out[0].gender, Some(crate::Gender::Male));
+        // "Владимир" is in infer_gender's explicit list — confident match, not a guess.
+        assert!(!out[0].gender_guessed);
+    }
+
+    #[test]
+    fn participant_gender_falls_back_to_suffix_guess() {
+        // Not in infer_gender's explicit lists, but ends in -я — suffix heuristic kicks in
+        // and the result must be flagged as guessed, not confident.
+        let paths = vec![PathBuf::from("Ксения 20260804 0900.mp3")];
+        let out = classify_inputs(&paths);
+        assert_eq!(out[0].role, Role::Participant);
+        assert_eq!(out[0].name, "Ксения");
+        assert_eq!(out[0].gender, Some(crate::Gender::Female));
+        assert!(out[0].gender_guessed);
+    }
+
+    #[test]
+    fn room_file_never_gets_gender() {
+        let paths = vec![PathBuf::from("общая запись.mp3")];
+        let out = classify_inputs(&paths);
+        assert_eq!(out[0].role, Role::Room);
+        assert_eq!(out[0].gender, None);
+        assert!(!out[0].gender_guessed);
     }
 }

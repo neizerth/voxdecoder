@@ -1,0 +1,40 @@
+[package]
+name = "vd-audio"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Unified local entrypoint: classify inputs, decide single/meeting/batch, submit to vd-srv"
+publish = false
+
+[[bin]]
+name = "vd-audio"
+path = "src/main.rs"
+
+[lib]
+name = "vd_audio"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = "0.8"
+vd-srv = { path = "../../manage/vd-srv" }
+vd-classify = { path = "../../../crates/vd-classify" }
+vd-cli = { path = "../../../crates/vd-cli" }
+vd-pipeline = { path = "../vd-pipeline" }
+vd-progress = { path = "../../../crates/vd-progress" }
+vd-url = { path = "../vd-url" }
+atty = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[test]]
+name = "unit"
+path = "tests/unit/mod.rs"

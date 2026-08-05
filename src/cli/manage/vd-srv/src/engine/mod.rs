@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use vd_pipeline::progress::ProgressMode;
 use vd_pipeline::{resolve_job, Executor};
@@ -18,8 +18,8 @@ use vd_pipeline::{resolve_job, Executor};
 use crate::config::ServerConfig;
 use crate::schedule::{job_resource_need, pick_job, ResourceManager};
 use crate::store::{
-    now_rfc3339, ArtifactEntry, EventRecord, JobRecord, JobStatus, JobStore, NodeStatus, Priority,
-    RestartPolicy, StoreError,
+    now_rfc3339, parse_epoch_secs, ArtifactEntry, EventRecord, JobRecord, JobStatus, JobStore,
+    NodeStatus, Priority, RestartPolicy, StoreError,
 };
 
 pub use transports::{TransportEndpoint, TransportStatus};
@@ -279,6 +279,46 @@ impl Engine {
             },
         )?;
         Ok(rec)
+    }
+
+    /// Find (and, when `execute`, delete) terminal jobs matching `statuses` and, if given,
+    /// older than `older_than_secs` (measured from `finished_at`, falling back to
+    /// `created_at`). Never touches a non-terminal job regardless of `statuses` — that
+    /// invariant is enforced here, not left to callers to get right.
+    pub fn prune(
+        &self,
+        statuses: &[JobStatus],
+        older_than_secs: Option<u64>,
+        execute: bool,
+    ) -> Result<Vec<JobRecord>, EngineError> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|e| EngineError::Other(e.to_string()))?;
+        let jobs = inner.store.list()?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64();
+
+        let candidates: Vec<JobRecord> = jobs
+            .into_iter()
+            .filter(|j| j.status.is_terminal() && statuses.contains(&j.status))
+            .filter(|j| match older_than_secs {
+                None => true,
+                Some(min_age) => {
+                    let ts = j.finished_at.as_deref().unwrap_or(j.created_at.as_str());
+                    parse_epoch_secs(ts).is_some_and(|epoch| now - epoch >= min_age as f64)
+                }
+            })
+            .collect();
+
+        if execute {
+            for job in &candidates {
+                inner.store.remove(&job.id)?;
+            }
+        }
+        Ok(candidates)
     }
 
     pub fn resources_snapshot(&self) -> BTreeMap<String, (u32, u32)> {
