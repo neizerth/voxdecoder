@@ -116,9 +116,11 @@ pub fn resolve_run(
     })?;
 
     let context = if ov.context.is_empty() {
-        vd_artifact::paths::project_dir_if_present(&input)
-            .into_iter()
-            .collect()
+        let mut found = vd_artifact::paths::autodiscover_project_dirs(&input);
+        if let Some(dir) = input.parent() {
+            found.extend(vd_assets::sibling_dict_files(dir));
+        }
+        found
     } else {
         ov.context
     };

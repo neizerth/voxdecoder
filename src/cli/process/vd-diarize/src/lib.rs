@@ -5,6 +5,7 @@ pub mod assets;
 pub mod backend;
 pub mod cli;
 pub mod config;
+pub mod overlaps;
 pub mod paths;
 pub mod run;
 pub mod status;

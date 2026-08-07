@@ -61,6 +61,30 @@ fn builds_from_markdown_without_office() {
         .any(|e| e.canonical == "BarCorp"));
 }
 
+#[test]
+fn skips_unreadable_pdf_when_markdown_present() {
+    let dir = TempDir::new().unwrap();
+    let md = dir.path().join("notes.md");
+    fs::write(&md, "- `AcmeTerm` → AcmeCorp\n").unwrap();
+    let bad_pdf = dir.path().join("broken.pdf");
+    fs::write(&bad_pdf, b"%PDF-1.4\ngarbage\n").unwrap();
+    let out = dir.path().join("out");
+
+    let result = run(&ConvertRequest {
+        inputs: vec![dir.path().to_path_buf()],
+        output_dir: out,
+        ocr: OcrMode::Off,
+        force: true,
+    })
+    .expect("markdown source should keep convert alive despite bad PDF");
+
+    assert!(result
+        .dictionary
+        .entries
+        .iter()
+        .any(|e| e.canonical == "AcmeCorp"));
+}
+
 fn write_minimal_docx(path: &std::path::Path, text: &str) {
     let file = fs::File::create(path).unwrap();
     let mut zip = ZipWriter::new(file);

@@ -1,7 +1,10 @@
 //! Progress rendering while polling Runtime jobs (ADR 0018 I6).
 
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::time::Instant;
+#[cfg(test)]
+use std::time::Duration;
 use vd_progress::{Progress, ProgressEvent, ProgressMode};
 
 /// Resolve CLI `--progress` / `--quiet` into a mode.
@@ -40,31 +43,37 @@ pub fn status_fingerprint(record: &Value) -> String {
     format!("{job_status}|{label}|{percent}|{processed}|{total}|{unit}")
 }
 
-/// Human-readable progress label: who + what (meeting-aware).
+/// Human-readable progress label: who + what is executing now.
 ///
 /// Examples:
-/// - `queued`
+/// - `queued · waiting for worker`
 /// - `transcribing Владимир`
-/// - `transcribing Room + Владимир; preparing Николай`
+/// - `transcribing Room + Владимир`
 /// - `diarizing`
 /// - `merging meeting`
+///
+/// Parallel preprocess is hidden when ASR/fix/etc. is also running — user
+/// cares about the work with visible counters, not ffmpeg pad in the background.
 pub fn display_label(record: &Value) -> String {
     let job_status = record
         .get("status")
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if job_status == "queued" {
-        return "queued".into();
+        return "queued · waiting for worker".into();
     }
 
     let labels = speaker_labels(record);
-    let running = running_nodes(record);
+    let running = running_nodes_for_display(record);
     if !running.is_empty() {
         return format_running(&running, &labels);
     }
 
     if let Some(phase) = record.get("phase").and_then(|v| v.as_str()) {
-        return humanize_phase(phase).to_string();
+        let human = humanize_phase(phase);
+        if human != "starting" {
+            return human.to_string();
+        }
     }
 
     match job_status {
@@ -146,6 +155,25 @@ fn running_nodes(record: &Value) -> Vec<RunningNode<'_>> {
             })
         })
         .collect()
+}
+
+/// Running nodes for the progress label: drop background preprocess when
+/// something with user-visible progress (ASR / fix / diarize / merge) is also up.
+fn running_nodes_for_display(record: &Value) -> Vec<RunningNode<'_>> {
+    let running = running_nodes(record);
+    let has_primary = running.iter().any(|n| !is_background_capability(n.capability));
+    if has_primary {
+        running
+            .into_iter()
+            .filter(|n| !is_background_capability(n.capability))
+            .collect()
+    } else {
+        running
+    }
+}
+
+fn is_background_capability(capability: &str) -> bool {
+    matches!(capability, "preprocess")
 }
 
 fn format_running(running: &[RunningNode<'_>], labels: &BTreeMap<String, String>) -> String {
@@ -232,7 +260,7 @@ pub fn display_percent(record: &Value) -> Option<u8> {
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let phase = display_label(record);
-    if matches!(job_status, "queued") || phase == "starting" {
+    if matches!(job_status, "queued") || phase.starts_with("starting") {
         return None;
     }
     let processed = record.get("processed").and_then(|v| v.as_u64());
@@ -248,42 +276,333 @@ pub fn display_percent(record: &Value) -> Option<u8> {
         .map(|p| p.min(100) as u8)
 }
 
+/// `current/total` media files (room + participants). Current = completed + 1
+/// while a media branch is executing; else completed (capped at total).
+pub fn file_progress(record: &Value) -> Option<(usize, usize)> {
+    let branches = media_branches(record);
+    if branches.is_empty() {
+        return None;
+    }
+    let total = branches.len();
+    let done = branches
+        .iter()
+        .filter(|b| branch_complete(record, b))
+        .count();
+    let working = branches
+        .iter()
+        .any(|b| branch_has_primary_running(record, b));
+    let current = if working {
+        (done + 1).min(total)
+    } else {
+        done.min(total)
+    };
+    let job_status = record
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if job_status == "queued" {
+        return None;
+    }
+    Some((current, total))
+}
+
+fn media_branches(record: &Value) -> Vec<String> {
+    let mut branches = Vec::new();
+    let Some(nodes) = record.get("nodes").and_then(|v| v.as_array()) else {
+        return branches;
+    };
+    for n in nodes {
+        let id = n.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let subject = id.split('.').next().unwrap_or("");
+        if subject.is_empty()
+            || subject.eq_ignore_ascii_case("timeline")
+            || subject.eq_ignore_ascii_case("meeting")
+        {
+            continue;
+        }
+        if !branches.iter().any(|b| b == subject) {
+            branches.push(subject.to_string());
+        }
+    }
+    branches.sort_by(|a, b| match (a.as_str() == "room", b.as_str() == "room") {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.cmp(b),
+    });
+    branches
+}
+
+fn branch_nodes<'a>(record: &'a Value, branch: &str) -> Vec<&'a Value> {
+    let Some(nodes) = record.get("nodes").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let prefix = format!("{branch}.");
+    nodes
+        .iter()
+        .filter(|n| {
+            n.get("id")
+                .and_then(|v| v.as_str())
+                .map(|id| id.starts_with(&prefix))
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+fn branch_complete(record: &Value, branch: &str) -> bool {
+    let nodes = branch_nodes(record, branch);
+    if nodes.is_empty() {
+        return false;
+    }
+    // Prefer terminal leaf `{branch}.text` when present.
+    if let Some(text) = nodes.iter().find(|n| {
+        n.get("id")
+            .and_then(|v| v.as_str())
+            == Some(&format!("{branch}.text"))
+    }) {
+        return text.get("status").and_then(|v| v.as_str()) == Some("completed");
+    }
+    nodes
+        .iter()
+        .all(|n| n.get("status").and_then(|v| v.as_str()) == Some("completed"))
+}
+
+fn branch_has_primary_running(record: &Value, branch: &str) -> bool {
+    running_nodes_for_display(record)
+        .iter()
+        .any(|n| n.id.split('.').next() == Some(branch))
+}
+
+/// Full text progress line:
+/// `1/3 transcribing Room · 12% (segment 40/310) ~12m left`
+pub fn format_progress_line(
+    record: &Value,
+    elapsed_secs: u64,
+    eta: Option<&str>,
+) -> String {
+    let label = display_label(record);
+    let job_status = record
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let mut out = String::new();
+    if let Some((i, n)) = file_progress(record) {
+        out.push_str(&format!("{i}/{n} "));
+    }
+    out.push_str(&label);
+
+    if job_status == "queued" {
+        if elapsed_secs > 0 {
+            out.push_str(&format!(" · {elapsed_secs}s"));
+        }
+        return out;
+    }
+
+    if let Some(pct) = display_percent(record) {
+        out.push_str(&format!(" · {pct}%"));
+    }
+
+    let processed = record.get("processed").and_then(|v| v.as_u64());
+    let total = record.get("total").and_then(|v| v.as_u64());
+    let unit = record.get("unit").and_then(|v| v.as_str());
+    match (unit, processed, total) {
+        (Some("chunk"), Some(p), Some(t)) => {
+            out.push_str(&format!(" (segment {p}/{t})"));
+        }
+        (Some("byte"), Some(p), Some(t)) => {
+            out.push_str(&format!(" ({p}/{t})"));
+        }
+        (Some("byte"), Some(p), None) => {
+            out.push_str(&format!(" ({p} bytes)"));
+        }
+        (Some("step"), Some(p), Some(t)) => {
+            out.push_str(&format!(" (span {p}/{t})"));
+        }
+        _ => {}
+    }
+
+    if let Some(eta) = eta {
+        out.push(' ');
+        out.push_str(eta);
+    }
+    out
+}
+
+/// How many recent poll samples feed the ETA moving average.
+const ETA_WINDOW_SAMPLES: usize = 20;
+
+/// Floor for phase-elapsed bootstrap so the first poll can already show ETA.
+const ETA_BOOTSTRAP_MIN_SECS: f64 = 0.5;
+
+/// Sliding-window rate tracker for ETA (`~Xm left`).
+///
+/// Keeps the last [`ETA_WINDOW_SAMPLES`] measurements of `(time, processed)`.
+/// Rate = mean of pairwise Δprocessed/Δt over whatever samples exist (partial
+/// window OK). Flat ticks reuse [`Self::last_rate`]. If nothing yet — bootstrap
+/// from `processed / phase_elapsed`. Remaining time is always shown when
+/// `0 < processed < total`.
+pub struct EtaTracker {
+    samples: VecDeque<(Instant, u64)>,
+    last_total: Option<u64>,
+    phase_started: Instant,
+    last_rate: Option<f64>,
+}
+
+impl Default for EtaTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EtaTracker {
+    pub fn new() -> Self {
+        Self {
+            samples: VecDeque::new(),
+            last_total: None,
+            phase_started: Instant::now(),
+            last_rate: None,
+        }
+    }
+
+    fn reset_phase(&mut self) {
+        self.samples.clear();
+        self.phase_started = Instant::now();
+        self.last_rate = None;
+    }
+
+    /// Observe current counters; always return ETA when progress is measurable.
+    pub fn observe(&mut self, processed: u64, total: Option<u64>) -> Option<String> {
+        let phase_changed = self.last_total != total
+            || self
+                .samples
+                .back()
+                .map(|(_, p)| processed < *p)
+                .unwrap_or(false);
+        if phase_changed {
+            self.reset_phase();
+        }
+        self.last_total = total;
+
+        let total = total?;
+        if processed == 0 || total <= processed {
+            return None;
+        }
+
+        let now = Instant::now();
+        // Every poll is a measurement — flat ticks still fill the window.
+        self.samples.push_back((now, processed));
+        while self.samples.len() > ETA_WINDOW_SAMPLES {
+            self.samples.pop_front();
+        }
+
+        let mut rates = Vec::new();
+        let mut prev: Option<(Instant, u64)> = None;
+        for &(t, p) in &self.samples {
+            if let Some((t0, p0)) = prev {
+                let dt = t.duration_since(t0).as_secs_f64();
+                let dp = p.saturating_sub(p0) as f64;
+                if dt > 0.0 && dp > 0.0 {
+                    rates.push(dp / dt);
+                }
+            }
+            prev = Some((t, p));
+        }
+        if rates.is_empty() {
+            // Endpoint across whatever samples we have (partial window OK).
+            if self.samples.len() >= 2 {
+                let (t0, p0) = *self.samples.front()?;
+                let (t1, p1) = *self.samples.back()?;
+                let dt = t1.duration_since(t0).as_secs_f64();
+                let dp = p1.saturating_sub(p0) as f64;
+                if dt > 0.0 && dp > 0.0 {
+                    rates.push(dp / dt);
+                }
+            }
+        }
+
+        let rate = if !rates.is_empty() {
+            let r = rates.iter().sum::<f64>() / rates.len() as f64;
+            self.last_rate = Some(r);
+            r
+        } else if let Some(r) = self.last_rate {
+            // Flat ticks: keep last known rate so ETA never disappears.
+            r
+        } else {
+            // Bootstrap: whatever average we have from phase start.
+            let elapsed = self
+                .phase_started
+                .elapsed()
+                .as_secs_f64()
+                .max(ETA_BOOTSTRAP_MIN_SECS);
+            let r = processed as f64 / elapsed;
+            self.last_rate = Some(r);
+            r
+        };
+
+        if rate <= 0.0 {
+            return None;
+        }
+        let left = (total - processed) as f64 / rate;
+        Some(format_eta(left.ceil().max(1.0) as u64))
+    }
+
+    #[cfg(test)]
+    fn push_sample_for_test(&mut self, age: Duration, processed: u64) {
+        self.samples
+            .push_back((Instant::now() - age, processed));
+        while self.samples.len() > ETA_WINDOW_SAMPLES {
+            self.samples.pop_front();
+        }
+    }
+}
+
 /// Emit progress for the current job.status snapshot (no-op when unchanged).
-pub fn emit_status(progress: &Progress, record: &Value, last: &mut Option<String>) {
-    let fp = status_fingerprint(record);
+///
+/// `elapsed_secs` — wall time since poll started (queued heartbeat).
+/// `eta` — precomputed sliding-window ETA from [`EtaTracker`].
+pub fn emit_status(
+    progress: &Progress,
+    record: &Value,
+    last: &mut Option<String>,
+    elapsed_secs: u64,
+    eta: Option<&str>,
+) {
+    let line = format_progress_line(record, elapsed_secs, eta);
+    let heartbeat = elapsed_secs / 5;
+    let fp = format!("{line}|t{heartbeat}");
     if last.as_ref() == Some(&fp) {
         return;
     }
     *last = Some(fp);
 
-    let phase = display_label(record);
-    let percent = display_percent(record);
-    let processed = record.get("processed").and_then(|v| v.as_u64());
-    let total = record.get("total").and_then(|v| v.as_u64());
-    let unit = record.get("unit").and_then(|v| v.as_str());
+    // One pre-formatted line as the phase — avoids vd-progress reordering %/ETA.
+    progress.emit(&ProgressEvent::Phase {
+        phase: &line,
+        percent: None,
+        span: None,
+        span_total: None,
+        segment: None,
+        segment_total: None,
+        bytes_done: None,
+        bytes_total: None,
+    });
+}
 
-    let event = match (unit, processed, total) {
-        (Some("chunk"), Some(p), Some(t)) => {
-            ProgressEvent::phase_segment(&phase, percent.unwrap_or(0), p as u32, t as u32)
+fn format_eta(secs: u64) -> String {
+    if secs < 60 {
+        format!("~{secs}s left")
+    } else if secs < 3600 {
+        let mins = (secs + 30) / 60;
+        format!("~{mins}m left")
+    } else {
+        let h = secs / 3600;
+        let m = (secs % 3600) / 60;
+        if m == 0 {
+            format!("~{h}h left")
+        } else {
+            format!("~{h}h{m}m left")
         }
-        (Some("byte"), Some(p), t) => {
-            ProgressEvent::phase_download(&phase, percent.unwrap_or(0), p, t)
-        }
-        (Some("step"), Some(p), Some(t)) => {
-            ProgressEvent::phase_span(&phase, percent.unwrap_or(0), p as u32, t as u32)
-        }
-        _ => ProgressEvent::Phase {
-            phase: &phase,
-            percent,
-            span: None,
-            span_total: None,
-            segment: None,
-            segment_total: None,
-            bytes_done: None,
-            bytes_total: None,
-        },
-    };
-    progress.emit(&event);
+    }
 }
 
 pub fn emit_start(progress: &Progress, mode: ProgressMode, job_id: &str, kind: &str) {
@@ -345,7 +664,7 @@ mod tests {
                 {"id": "room.transcript", "capability": "transcribe", "status": "ready"}
             ]
         });
-        assert_eq!(display_label(&record), "queued");
+        assert_eq!(display_label(&record), "queued · waiting for worker");
     }
 
     #[test]
@@ -399,7 +718,145 @@ mod tests {
         assert!(label.contains("transcribing"), "{label}");
         assert!(label.contains("Room"), "{label}");
         assert!(label.contains("Владимир"), "{label}");
-        assert!(label.contains("preparing Николай"), "{label}");
+        // Background preprocess hidden while ASR is running.
+        assert!(!label.contains("preparing"), "{label}");
+        assert!(!label.contains("Николай"), "{label}");
+    }
+
+    #[test]
+    fn preprocess_shown_when_alone() {
+        let record = json!({
+            "status": "running",
+            "nodes": [
+                {"id": "николай.prepared", "capability": "preprocess", "status": "running"},
+            ],
+            "job": {
+                "steps": [{
+                    "id": "meeting",
+                    "options": {"speaker_labels": {"николай": "Николай"}}
+                }]
+            }
+        });
+        assert_eq!(display_label(&record), "preparing Николай");
+    }
+
+    #[test]
+    fn eta_sliding_window_uses_recent_rate() {
+        let mut eta = EtaTracker::new();
+        eta.last_total = Some(310);
+        // 20 measurements: processed climbs 20 → 40 over ~19s → ~1/s → ~270s left.
+        for i in 0..20 {
+            let age = Duration::from_secs(19 - i as u64);
+            eta.push_sample_for_test(age, 20 + i as u64);
+        }
+        let out = eta.observe(40, Some(310));
+        assert!(out.is_some(), "expected ETA after window fills");
+        let s = out.unwrap();
+        assert!(s.contains("left"), "{s}");
+        // ~270 remaining / ~1 per sec → minutes, not hours from a slow global average.
+        assert!(s.contains('m') || s.contains('s'), "{s}");
+    }
+
+    #[test]
+    fn eta_window_size_is_configurable_const() {
+        assert_eq!(ETA_WINDOW_SAMPLES, 20);
+    }
+
+    #[test]
+    fn eta_shows_immediately_via_bootstrap() {
+        let mut eta = EtaTracker::new();
+        let out = eta.observe(40, Some(310));
+        assert!(out.is_some(), "first poll with progress must show ETA");
+        assert!(out.unwrap().contains("left"));
+    }
+
+    #[test]
+    fn eta_keeps_showing_on_flat_ticks() {
+        let mut eta = EtaTracker::new();
+        eta.last_total = Some(100);
+        eta.push_sample_for_test(Duration::from_secs(10), 10);
+        eta.push_sample_for_test(Duration::from_secs(0), 20);
+        let first = eta.observe(20, Some(100));
+        assert!(first.is_some());
+        // Flat processed — still show remaining via last_rate.
+        let flat = eta.observe(20, Some(100));
+        assert!(flat.is_some(), "ETA must stay on flat ticks");
+        assert!(flat.unwrap().contains("left"));
+    }
+
+    #[test]
+    fn eta_resets_on_processed_regression() {
+        let mut eta = EtaTracker::new();
+        eta.last_total = Some(310);
+        eta.last_rate = Some(10.0);
+        eta.push_sample_for_test(Duration::from_secs(10), 100);
+        // New phase — rate cleared, but bootstrap still shows ETA.
+        let out = eta.observe(1, Some(200));
+        assert!(eta.samples.len() <= 1);
+        assert!(eta.last_rate.is_some());
+        assert!(out.unwrap().contains("left"));
+    }
+
+    #[test]
+    fn format_line_with_eta() {
+        let record = json!({
+            "status": "running",
+            "processed": 40,
+            "total": 310,
+            "unit": "chunk",
+            "nodes": [
+                {"id": "room.transcript", "capability": "transcribe", "status": "running"},
+                {"id": "room.text", "status": "waiting_dependencies"},
+                {"id": "владимир.text", "status": "waiting_dependencies"},
+                {"id": "николай.text", "status": "waiting_dependencies"},
+            ]
+        });
+        let line = format_progress_line(&record, 60, Some("~12m left"));
+        assert!(line.starts_with("1/3 "), "{line}");
+        assert!(line.contains("transcribing Room"), "{line}");
+        assert!(line.contains("12%"), "{line}");
+        assert!(line.contains("(segment 40/310)"), "{line}");
+        assert!(line.ends_with("~12m left"), "{line}");
+    }
+
+    #[test]
+    fn file_progress_counts_media_branches() {
+        let record = json!({
+            "status": "running",
+            "processed": 40,
+            "total": 310,
+            "unit": "chunk",
+            "nodes": [
+                {"id": "room.transcript", "capability": "transcribe", "status": "running"},
+                {"id": "room.text", "capability": "fix-layout", "status": "waiting_dependencies"},
+                {"id": "владимир.transcript", "capability": "transcribe", "status": "ready"},
+                {"id": "владимир.text", "capability": "fix-layout", "status": "waiting_dependencies"},
+                {"id": "николай.prepared", "capability": "preprocess", "status": "running"},
+                {"id": "николай.text", "capability": "fix-layout", "status": "waiting_dependencies"},
+                {"id": "timeline", "capability": "diarize", "status": "ready"},
+                {"id": "meeting", "capability": "meeting-merge", "status": "waiting_dependencies"},
+            ]
+        });
+        assert_eq!(file_progress(&record), Some((1, 3)));
+        let line = format_progress_line(&record, 60, None);
+        assert!(line.starts_with("1/3 "), "{line}");
+        assert!(line.contains("transcribing Room"), "{line}");
+        assert!(!line.contains("preparing"), "{line}");
+    }
+
+    #[test]
+    fn file_progress_second_after_first_done() {
+        let record = json!({
+            "status": "running",
+            "nodes": [
+                {"id": "room.transcript", "status": "completed"},
+                {"id": "room.text", "status": "completed"},
+                {"id": "владимир.transcript", "capability": "transcribe", "status": "running"},
+                {"id": "владимир.text", "status": "waiting_dependencies"},
+                {"id": "николай.text", "status": "waiting_dependencies"},
+            ]
+        });
+        assert_eq!(file_progress(&record), Some((2, 3)));
     }
 
     #[test]

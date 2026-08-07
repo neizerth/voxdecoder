@@ -1,8 +1,7 @@
 version: 1
 input:
   audio: meeting.ogg
-context:
-  docs: .
+context: {}
 steps:
   - use: preprocess
     id: prepared

@@ -232,7 +232,7 @@ After clone: `npm install` (runs `prepare` → lefthook install).
 | Script | What it does |
 |--------|----------------|
 | `npm test` | All crate/CLI tests via [`scripts/test.sh`](scripts/test.sh) |
-| `npm run build` | Release Runtime set ([`scripts/build.sh`](scripts/build.sh); Metal on macOS — [ADR 0002](docs/adr/0002-build-and-container-strategy.md)) |
+| `npm run build` | Release Runtime set ([`scripts/build.sh`](scripts/build.sh); Metal on macOS — [ADR 0002](docs/adr/0002-build-and-container-strategy.md)). Sweeps `target/` untouched ≥14d first (`cargo-sweep` if installed; else incremental-only). `VD_SWEEP=0` / `--no-sweep` to skip. |
 | `npm run build:cpu` | Same set, CPU features only (matches Docker) |
 | `./scripts/test.sh vd-pipeline` | `cargo test -p vd-pipeline` (also `vd-gigaam`, `crates`, `vd-assets`, `vd-fix-*`, …) |
 | `npm run build:vd-*` | Single release binary → `target/release/vd-*` |

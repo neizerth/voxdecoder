@@ -1,6 +1,6 @@
 # ADR 0005 — MCP Bundle & Skill Distribution
 
-**Status:** Proposed  
+**Status:** Implemented — `vd-mcp` crate shipped, `vdctl` wires MCP client config (`agents/mcp_config.rs`) and discovery/lifecycle  
 **Type:** ADR  
 **Date:** 2026-08-02
 

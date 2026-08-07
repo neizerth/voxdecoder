@@ -115,9 +115,19 @@ mod tests {
     #[test]
     fn test_orphan_letter_detection() {
         let detector = DisfluencyDetector::new("ru");
-        assert!(detector.is_orphan_letter("я").is_some());
+        assert!(detector.is_orphan_letter("э").is_some());
         assert!(detector.is_orphan_letter("э...").is_some());
         assert!(detector.is_orphan_letter("привет").is_none());
+    }
+
+    #[test]
+    fn test_orphan_letter_detection_never_flags_real_word_ya() {
+        // ADR 0014's own worked example: "я... э... думаю" -> "я думаю" — "я"
+        // must be preserved even with a trailing pause, since the dictionary
+        // lookup (not just the structural single-letter shape) gates this.
+        let detector = DisfluencyDetector::new("ru");
+        assert!(detector.is_orphan_letter("я").is_none());
+        assert!(detector.is_orphan_letter("я...").is_none());
     }
 
     #[test]

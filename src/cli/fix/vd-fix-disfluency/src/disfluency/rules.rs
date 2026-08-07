@@ -77,6 +77,94 @@ fn resolved_lang(language: Language) -> Language {
     }
 }
 
+fn dict_lang_str(language: Language) -> &'static str {
+    match resolved_lang(language) {
+        Language::En => "en",
+        _ => "ru",
+    }
+}
+
+/// Collapse hyphen-joined repeated syllables (`я-я` -> `я`, `н-н-ну` -> `ну`)
+/// — ADR 0014 §4. Safe at every non-`Off` mode: the pattern only matches an
+/// exact repeated fragment, never a real hyphenated word (`по-настоящему`
+/// doesn't split into two equal halves).
+///
+/// The tokenizer treats `-` as a separator, so `я-я` arrives as three chunks
+/// (`Word("я")`, `Sep("-")`, `Word("я")`), not one token — this scans the
+/// maximal run of hyphen-joined words, rejoins it into a single string, and
+/// only then hands it to [`vd_text::disfluency::patterns::collapse_stutter`],
+/// which expects the whole `X-X` / `X-X-Y` shape as one piece of text.
+fn collapse_stutters(chunks: &[Chunk]) -> Vec<Chunk> {
+    fn is_bare_hyphen(sep: &str) -> bool {
+        sep == "-"
+    }
+
+    let mut out: Vec<Chunk> = Vec::with_capacity(chunks.len());
+    let mut i = 0;
+    while i < chunks.len() {
+        if let Chunk::Word(_) = &chunks[i] {
+            let mut j = i;
+            while j + 2 < chunks.len() {
+                match (&chunks[j + 1], &chunks[j + 2]) {
+                    (Chunk::Sep(s), Chunk::Word(_)) if is_bare_hyphen(s) => j += 2,
+                    _ => break,
+                }
+            }
+            if j > i {
+                let joined: String = chunks[i..=j].iter().map(Chunk::as_str).collect();
+                if let Some(collapsed) = vd_text::disfluency::patterns::collapse_stutter(&joined) {
+                    out.push(Chunk::Word(collapsed));
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(chunks[i].clone());
+        i += 1;
+    }
+    out
+}
+
+/// Drop standalone orphan-hesitation letters (`э`, `м`, `н`, ru `Certain`;
+/// `е` ru `Likely`, `normal`+ only) — ADR 0014 §1. Gated through
+/// `vd_text::disfluency::DisfluencyDictionary`, which deliberately excludes
+/// real standalone words ("я", "а", "у", English "a"/"i"/"the") — see that
+/// dictionary's own doc comments for why removing those would be a
+/// meaning-changing bug, not a hesitation cleanup.
+fn collapse_orphan_letters(chunks: &[Chunk], language: Language, mode: Mode) -> Vec<Chunk> {
+    use vd_text::rule_engine::Confidence;
+
+    let dict = vd_text::disfluency::DisfluencyDictionary::for_language(dict_lang_str(language));
+    let mut out: Vec<Chunk> = Vec::with_capacity(chunks.len());
+    let mut i = 0;
+    while i < chunks.len() {
+        if let Chunk::Word(w) = &chunks[i] {
+            if w.chars().count() == 1 {
+                let confidence = dict.orphan_letters.confidence(&w.to_lowercase());
+                let remove = matches!(confidence, Some(Confidence::Certain))
+                    || (matches!(confidence, Some(Confidence::Likely)) && mode >= Mode::Normal);
+                if remove {
+                    // Mirrors collapse_fillers's leading-position handling:
+                    // swallow the trailing separator too so no orphaned
+                    // leading punctuation remains ("э... привет" -> "привет").
+                    if out.is_empty() {
+                        i = match chunks.get(i + 1) {
+                            Some(Chunk::Sep(_)) => i + 2,
+                            _ => i + 1,
+                        };
+                    } else {
+                        i += 1;
+                    }
+                    continue;
+                }
+            }
+        }
+        out.push(chunks[i].clone());
+        i += 1;
+    }
+    out
+}
+
 fn fillers_for(language: Language) -> &'static [&'static str] {
     match resolved_lang(language) {
         Language::En => FILLERS_EN,
@@ -523,6 +611,9 @@ pub fn fix_text(text: &str, language: Language, mode: Mode) -> FixResult {
     }
 
     let chunks = tokenize(text);
+    let chunks = collapse_stutters(&chunks);
+    let chunks = collapse_orphan_letters(&chunks, language, mode);
+    let chunks = normalize_all_seps(merge_seps(chunks));
     let chunks = apply_empty_hesitation(&chunks, language);
     let chunks = collapse_fillers(&chunks, language, mode);
     let chunks = strip_trailing_backchannels(&chunks, language);

@@ -97,22 +97,36 @@ pub fn run(req: &ConvertRequest) -> Result<ConvertResult, ConvertError> {
     let mut converted = Vec::new();
     let mut processed_texts: Vec<PathBuf> = Vec::new();
 
-    // Always convert convertible docs → md (required when no text sources).
+    // Convert what we can; skip broken Office/PDF (unsupported encodings, etc.)
+    // so one bad Downloads/*.pdf cannot fail the whole audio Job.
+    let mut skipped = 0usize;
     for src in &convertible {
-        let doc = extract::resolve_document(src, &extract_opts)?;
-        let stem = src
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("document");
-        let out_md = unique_md_path(&md_dir, stem);
-        let body = format!(
-            "<!-- source: {} -->\n\n{}\n",
-            src.display(),
-            doc.text.trim()
+        match extract::resolve_document(src, &extract_opts) {
+            Ok(doc) => {
+                let stem = src
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("document");
+                let out_md = unique_md_path(&md_dir, stem);
+                let body = format!(
+                    "<!-- source: {} -->\n\n{}\n",
+                    src.display(),
+                    doc.text.trim()
+                );
+                fs::write(&out_md, body).map_err(|e| ConvertError::Other(e.to_string()))?;
+                converted.push(out_md.clone());
+                processed_texts.push(out_md);
+            }
+            Err(e) => {
+                skipped += 1;
+                eprintln!("warning: skip {}: {e}", src.display());
+            }
+        }
+    }
+    if skipped > 0 {
+        eprintln!(
+            "warning: skipped {skipped} document(s) during convert (see messages above)"
         );
-        fs::write(&out_md, body).map_err(|e| ConvertError::Other(e.to_string()))?;
-        converted.push(out_md.clone());
-        processed_texts.push(out_md);
     }
 
     if must_convert && converted.is_empty() {

@@ -260,7 +260,9 @@ fn ingest_file(
     Ok(())
 }
 
-fn is_terms_file(path: &Path) -> bool {
+/// True when `path`'s file name follows the recognized terms/glossary naming
+/// convention (`terms.yml`, a legacy alias, or `*.dict.yaml`/`*.dict.yml`).
+pub fn is_terms_file(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
         let lower = n.to_ascii_lowercase();
         lower == TERMS_NAME
@@ -268,6 +270,23 @@ fn is_terms_file(path: &Path) -> bool {
             || lower.ends_with(".dict.yaml")
             || lower.ends_with(".dict.yml")
     })
+}
+
+/// Terms/glossary files sitting directly in `dir` (non-recursive) — the
+/// "next to the audio file" autodiscovery case: a loose `terms.yml` or
+/// `*.dict.yaml` beside the input doesn't need a `.voxdecoder/` wrapper.
+/// Sorted for deterministic merge order.
+pub fn sibling_dict_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && is_terms_file(p))
+        .collect();
+    out.sort();
+    out
 }
 
 pub fn is_office_or_pdf(path: &Path) -> bool {

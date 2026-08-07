@@ -7,8 +7,9 @@ use vd_audio::{
     build_audio_request, build_meeting_request, cancel_job, cancel_status_lines,
     classify_and_confirm_inputs, collect_media_files, decide, job_events, job_status,
     job_table_rows, latest_active_job_id, list_artifacts, list_jobs, parse_duration_secs,
-    poll_job, prompt_additional_participants, prompt_for_decision, prune_jobs, resolve_overwrite,
-    submit_request, AudioError, Decision, MediaRef,
+    poll_job, prompt_additional_participants, prompt_alignment_mode, prompt_for_decision,
+    prune_jobs, resolve_docs_path, resolve_overwrite, submit_request, AudioError, Decision,
+    MediaRef,
 };
 use vd_progress::{Progress, ProgressMode};
 
@@ -144,12 +145,20 @@ fn run_audio(
     output: &mut impl Write,
 ) -> Result<(), AudioError> {
     let overwrite = resolve_overwrite_for(cli, files, working_dir, input, output)?;
+    let docs = resolve_docs_path(
+        cli.docs.as_ref(),
+        working_dir.map(|p| p.as_path()),
+        cli.quiet,
+        input,
+        output,
+    )
+    .map_err(AudioError::Usage)?;
     let request = build_audio_request(
         &files[0],
         cli.asr.as_deref(),
         cli.model.as_deref(),
         cli.device.as_deref(),
-        cli.docs.as_ref(),
+        docs.as_ref(),
         cli.output_dir.as_ref(),
         working_dir,
         overwrite,
@@ -183,21 +192,32 @@ fn run_meeting(
         classify_and_confirm_inputs(&paths, input, output).map_err(AudioError::Other)?;
     let extra_participants = prompt_additional_participants(input, output)
         .map_err(AudioError::Usage)?;
-    let overwrite = resolve_overwrite_for(cli, files, working_dir, input, output)?;
     let inputs_vec = inputs
         .as_array()
         .cloned()
         .ok_or_else(|| AudioError::Other("classified inputs not an array".into()))?;
+    let alignment_mode = prompt_alignment_mode(&inputs_vec, input, output)
+        .map_err(AudioError::Usage)?;
+    let overwrite = resolve_overwrite_for(cli, files, working_dir, input, output)?;
+    let docs = resolve_docs_path(
+        cli.docs.as_ref(),
+        working_dir.map(|p| p.as_path()),
+        cli.quiet,
+        input,
+        output,
+    )
+    .map_err(AudioError::Usage)?;
     let request = build_meeting_request(
         inputs_vec,
         cli.asr.as_deref(),
         cli.model.as_deref(),
         cli.device.as_deref(),
-        cli.docs.as_ref(),
+        docs.as_ref(),
         cli.output_dir.as_ref(),
         working_dir,
         overwrite,
         extra_participants.as_ref(),
+        alignment_mode.map(|m| m.as_str()),
     );
     submit_and_report(cli, endpoint, "plan.meeting", "meeting", request)
 }
@@ -212,13 +232,21 @@ fn run_batch(
 ) -> Result<(), AudioError> {
     // One leftovers decision for the whole batch.
     let overwrite = resolve_overwrite_for(cli, files, working_dir, input, output)?;
+    let docs = resolve_docs_path(
+        cli.docs.as_ref(),
+        working_dir.map(|p| p.as_path()),
+        cli.quiet,
+        input,
+        output,
+    )
+    .map_err(AudioError::Usage)?;
     for media in files {
         let request = build_audio_request(
             media,
             cli.asr.as_deref(),
             cli.model.as_deref(),
             cli.device.as_deref(),
-            cli.docs.as_ref(),
+            docs.as_ref(),
             cli.output_dir.as_ref(),
             working_dir,
             overwrite,
@@ -281,6 +309,13 @@ fn submit_and_report(
             "job {} failed: {}",
             job_id, reason
         )));
+    }
+
+    if status == "cancelled" {
+        if mode != ProgressMode::None {
+            vd_audio::progress::emit_error(&progress, "cancelled");
+        }
+        return Err(AudioError::JobFailed(format!("job {job_id} cancelled")));
     }
 
     if mode != ProgressMode::None {

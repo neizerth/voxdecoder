@@ -136,6 +136,22 @@ fn http_transport_health_openapi_and_job_status() {
     assert_eq!(st, 200, "events={body}");
     assert!(body.contains("event:") || body.contains("Job"));
 
+    let (st, body) = http_get(&addr_s, &format!("/jobs/{}/artifacts", rec.id));
+    assert_eq!(st, 200, "artifacts body={body}");
+    let artifacts: Value = serde_json::from_str(&body).unwrap();
+    assert!(artifacts.is_array(), "artifacts={artifacts}");
+
+    let (st, oa2) = http_get(&addr_s, "/openapi.json");
+    assert_eq!(st, 200);
+    let oa2: Value = serde_json::from_str(&oa2).unwrap();
+    assert!(oa2["paths"]["/jobs/{id}/artifacts"]["get"].is_object());
+
+    // artifact.list doesn't validate job existence (same as JSON-RPC/MCP today) —
+    // this route is a thin forward per ADR 0015, not a place to add new validation.
+    let (st, body) = http_get(&addr_s, "/jobs/does-not-exist/artifacts");
+    assert_eq!(st, 200, "artifacts body={body}");
+    assert_eq!(body, "[]");
+
     let (st, _) = http_get(&addr_s, "/jobs/does-not-exist");
     assert_eq!(st, 404);
 

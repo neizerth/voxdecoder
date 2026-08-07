@@ -95,12 +95,19 @@ impl DisfluencyDictionary {
                     .map(|s| s.to_string())
                     .collect(),
             },
+            // "я" (pronoun "I"), "а" (conjunction "but/and"), "у" (preposition
+            // "at/by") are real, extremely common standalone Russian words —
+            // never orphan-hesitation letters, regardless of surrounding
+            // punctuation. Excluding them is not a tuning choice, it's the
+            // ADR's own Core Rule ("Preserve speech... never change wording
+            // unless the removed fragment carries no semantic value") and its
+            // own worked example (`я... э... думаю` -> `я думаю`, "я" kept).
             orphan_letters: OrphanLetterDictionary {
-                certain: vec!["я", "э", "м", "н"]
+                certain: vec!["э", "м", "н"]
                     .into_iter()
                     .map(|s| s.to_string())
                     .collect(),
-                likely: vec!["а", "е", "у"]
+                likely: vec!["е"]
                     .into_iter()
                     .map(|s| s.to_string())
                     .collect(),
@@ -127,15 +134,15 @@ impl DisfluencyDictionary {
                     .map(|s| s.to_string())
                     .collect(),
             },
+            // "a" (indefinite article) and "i" (pronoun "I") are real,
+            // extremely common standalone English words — same rationale as
+            // the Russian dictionary above.
             orphan_letters: OrphanLetterDictionary {
-                certain: vec!["a", "e", "i", "o", "u"]
+                certain: vec!["e", "o", "u"]
                     .into_iter()
                     .map(|s| s.to_string())
                     .collect(),
-                likely: vec!["the"]
-                    .into_iter()
-                    .map(|s| s.to_string())
-                    .collect(),
+                likely: HashSet::new(),
             },
             stutters: StutterDictionary {
                 patterns: vec!["t-t", "s-s", "d-d", "w-w", "b-b", "c-c", "p-p"]
@@ -171,9 +178,23 @@ mod tests {
     #[test]
     fn test_orphan_letter_lookup() {
         let dict = DisfluencyDictionary::russian();
-        assert_eq!(dict.orphan_letters.confidence("я"), Some(Confidence::Certain));
-        assert_eq!(dict.orphan_letters.confidence("а"), Some(Confidence::Likely));
+        assert_eq!(dict.orphan_letters.confidence("э"), Some(Confidence::Certain));
+        assert_eq!(dict.orphan_letters.confidence("е"), Some(Confidence::Likely));
         assert_eq!(dict.orphan_letters.confidence("ы"), None);
+    }
+
+    #[test]
+    fn test_orphan_letter_dictionary_never_flags_real_standalone_words() {
+        // "я"/"а"/"у" are real, common, meaningful standalone Russian words
+        // (pronoun / conjunction / preposition) — must never be classified as
+        // a removable hesitation letter, regardless of confidence tier.
+        let dict = DisfluencyDictionary::russian();
+        for real_word in ["я", "а", "у"] {
+            assert!(
+                dict.orphan_letters.confidence(real_word).is_none(),
+                "{real_word} must not be an orphan letter"
+            );
+        }
     }
 
     #[test]
@@ -189,6 +210,17 @@ mod tests {
         let dict = DisfluencyDictionary::english();
         assert_eq!(dict.fillers.confidence("um"), Some(Confidence::Certain));
         assert_eq!(dict.fillers.confidence("like"), Some(Confidence::Likely));
-        assert!(dict.orphan_letters.is_orphan("a"));
+        assert!(dict.orphan_letters.is_orphan("o"));
+    }
+
+    #[test]
+    fn test_english_orphan_letter_dictionary_never_flags_real_standalone_words() {
+        let dict = DisfluencyDictionary::english();
+        for real_word in ["a", "i", "the"] {
+            assert!(
+                dict.orphan_letters.confidence(real_word).is_none(),
+                "{real_word} must not be an orphan letter"
+            );
+        }
     }
 }

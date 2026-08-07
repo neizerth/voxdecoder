@@ -29,7 +29,14 @@ pub fn diarize(
     progress.emit(&ProgressEvent::phase("loading_backend", 40));
     progress.emit(&ProgressEvent::phase("inferring", 60));
 
-    let timeline = backend.infer(req)?;
+    let mut timeline = backend.infer(req)?;
+    // Real backends (nemo/pyannote) don't emit overlaps[] themselves — derive
+    // them from the segments every backend already produces (ADR 0016 §3,
+    // success criterion 11). A backend that already reported its own
+    // overlaps (e.g. `stub`, for tests) is left untouched.
+    if timeline.overlaps.is_empty() {
+        timeline.overlaps = crate::overlaps::derive_overlaps(&timeline.segments);
+    }
     timeline
         .validate()
         .map_err(DiarizeError::Other)?;

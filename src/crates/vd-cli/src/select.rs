@@ -68,8 +68,15 @@ pub fn run_select<W: Write>(
 }
 
 /// Render the option list, highlighting `current`. When `redraw` is true, first move the
-/// cursor back up over the previous render and clear it — real-terminal only trick; harmless
-/// (just extra bytes) when captured by a test into a `Vec<u8>`.
+/// cursor back up over the previous render — real-terminal only trick; harmless (just extra
+/// bytes) when captured by a test into a `Vec<u8>`.
+///
+/// Raw terminal mode disables the usual `\n` → `\r\n` translation (no ONLCR), so a bare `\n`
+/// (what `writeln!` emits) moves down a line *without* returning to column 0 — each redraw then
+/// drifts one render further right, producing exactly the smeared "❯ No   No  ❯ No" garbage a
+/// real terminal shows if you don't emit `\r` yourself. Every line here writes `\r` (return to
+/// column 0) + `\x1b[K` (clear to end of line) before its content, and ends with an explicit
+/// `\r\n` — never bare `writeln!`.
 fn render<W: Write>(
     options: &[&str],
     current: usize,
@@ -77,13 +84,14 @@ fn render<W: Write>(
     redraw: bool,
 ) -> io::Result<()> {
     if redraw {
-        write!(output, "\x1b[{}A\x1b[J", options.len())?;
+        write!(output, "\x1b[{}A", options.len())?;
     }
     for (i, opt) in options.iter().enumerate() {
+        write!(output, "\r\x1b[K")?;
         if i == current {
-            writeln!(output, "\x1b[36m❯ {}\x1b[0m", opt)?;
+            write!(output, "\x1b[36m❯ {}\x1b[0m\r\n", opt)?;
         } else {
-            writeln!(output, "  {}", opt)?;
+            write!(output, "  {}\r\n", opt)?;
         }
     }
     output.flush()
@@ -169,10 +177,17 @@ pub fn select_on_terminal(
                     current = (current + 1) % options.len();
                     render(options, current, &mut stdout, true)?;
                 }
-                KeyCode::Enter => return Ok(SelectOutcome::Selected(current)),
-                KeyCode::Esc | KeyCode::Char('q') => return Ok(SelectOutcome::Aborted),
+                KeyCode::Enter => {
+                    collapse_to_choice(options, Some(current), &mut stdout)?;
+                    return Ok(SelectOutcome::Selected(current));
+                }
+                KeyCode::Esc | KeyCode::Char('q') => {
+                    collapse_to_choice(options, None, &mut stdout)?;
+                    return Ok(SelectOutcome::Aborted);
+                }
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    return Ok(SelectOutcome::Aborted)
+                    collapse_to_choice(options, None, &mut stdout)?;
+                    return Ok(SelectOutcome::Aborted);
                 }
                 _ => {}
             }
@@ -181,6 +196,22 @@ pub fn select_on_terminal(
 
     disable_raw_mode()?;
     result
+}
+
+/// Erase the rendered option list and leave, at most, a single line behind: the chosen
+/// option (`Some(i)`) or nothing at all (`None`, on abort). Without this the terminal fills
+/// up with every already-decided item's full `❯ Accept / Edit / Drop` menu, one block per
+/// input, instead of a clean one-line-per-decision scrollback.
+fn collapse_to_choice<W: Write>(
+    options: &[&str],
+    chosen: Option<usize>,
+    output: &mut W,
+) -> io::Result<()> {
+    write!(output, "\x1b[{}A\x1b[J", options.len())?;
+    if let Some(i) = chosen {
+        write!(output, "\x1b[32m✓ {}\x1b[0m\r\n", options[i])?;
+    }
+    output.flush()
 }
 
 /// Present a fixed-choice menu, dispatching automatically: arrow-key select with highlight on
@@ -271,6 +302,50 @@ mod tests {
         let mut output = Vec::new();
         let outcome = run_select(&["A", "B"], Some(0), [Key::Down], &mut output).unwrap();
         assert_eq!(outcome, SelectOutcome::Aborted);
+    }
+
+    #[test]
+    fn render_never_emits_bare_newline() {
+        // Regression: raw terminal mode has no ONLCR translation, so a bare `\n` (what
+        // `writeln!` emits) moves down a line without returning to column 0 — every redraw
+        // then drifts one render further right, producing exactly the smeared
+        // "❯ No   No  ❯ No" garbage a real terminal showed before this was `\r\n`-everywhere.
+        let mut output = Vec::new();
+        run_select(
+            &["No", "Yes"],
+            Some(0),
+            [Key::Down, Key::Up, Key::Enter],
+            &mut output,
+        )
+        .unwrap();
+        let printed = String::from_utf8(output).unwrap();
+        for line in printed.split("\r\n") {
+            assert!(!line.contains('\n'), "bare \\n found outside \\r\\n: {printed:?}");
+        }
+    }
+
+    #[test]
+    fn collapse_to_choice_leaves_only_the_chosen_line() {
+        // Regression: after picking an option on a real terminal, the other options (and the
+        // now-stale highlight) used to stay on screen forever — every already-decided input
+        // left its full menu behind, filling the scrollback with dead "❯ Accept/Edit/Drop"
+        // blocks. Collapsing to one confirmation line keeps that history readable.
+        let mut output = Vec::new();
+        super::collapse_to_choice(&["Accept", "Edit", "Drop"], Some(0), &mut output).unwrap();
+        let printed = String::from_utf8(output).unwrap();
+        assert!(printed.starts_with("\x1b[3A\x1b[J"), "{printed:?}");
+        assert!(printed.contains("✓ Accept"), "{printed:?}");
+        assert!(printed.ends_with("\r\n"), "{printed:?}");
+        assert!(!printed.contains("Edit"), "{printed:?}");
+        assert!(!printed.contains("Drop"), "{printed:?}");
+    }
+
+    #[test]
+    fn collapse_to_choice_none_leaves_no_confirmation_line() {
+        let mut output = Vec::new();
+        super::collapse_to_choice(&["Accept", "Edit", "Drop"], None, &mut output).unwrap();
+        let printed = String::from_utf8(output).unwrap();
+        assert_eq!(printed, "\x1b[3A\x1b[J");
     }
 
     #[test]

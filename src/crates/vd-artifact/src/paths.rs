@@ -185,6 +185,66 @@ pub fn project_dir_if_present(start: &Path) -> Option<PathBuf> {
     p.is_dir().then_some(p)
 }
 
+/// Every existing `.voxdecoder/` found by walking upward from `start` (or its
+/// parent, if `start` is a file), closest first, root last. Unlike
+/// [`project_dir_if_present`] this does not stop at the first match — a repo
+/// checked out several levels below a shared team `.voxdecoder/` should still
+/// pick up both, so glossaries/dictionaries autodiscovered by name (see
+/// `*.dict.yaml`, ADR 0021) aren't silently limited to whichever one is nearest.
+/// Honors `VD_PROJECT_DIR` the same way [`resolve_project_dir`] does (returns
+/// just that one override, no walk).
+pub fn project_dirs_upward(start: &Path) -> Vec<PathBuf> {
+    if let Ok(p) = env::var(ENV_PROJECT_DIR) {
+        let trimmed = p.trim();
+        if !trimmed.is_empty() {
+            return vec![PathBuf::from(trimmed)];
+        }
+    }
+
+    let mut dir = if start.is_file() {
+        start.parent().map(Path::to_path_buf)
+    } else if start.as_os_str().is_empty() {
+        env::current_dir().ok()
+    } else {
+        Some(start.to_path_buf())
+    };
+    // Canonicalize once so a symlinked cwd (e.g. macOS `/tmp` -> `/private/tmp`)
+    // and an already-canonical path from `env::current_dir()` compare equal
+    // when the two walks in `autodiscover_project_dirs` overlap.
+    dir = dir.map(|d| fs::canonicalize(&d).unwrap_or(d));
+
+    let mut out = Vec::new();
+    while let Some(d) = dir {
+        let candidate = d.join(DEFAULT_PROJECT_DIR_NAME);
+        if candidate.is_dir() {
+            out.push(candidate);
+        }
+        dir = d.parent().map(Path::to_path_buf);
+    }
+    out
+}
+
+/// Combined upward search from both the current directory and `input`'s
+/// directory (per ADR 0021: "process dir, its parents, AND the input file's
+/// folder"). Deduplicated, ordered root-to-leaf with the cwd chain first, so
+/// an input-relative `.voxdecoder/` (more specific to the file being
+/// processed) always wins on a same-key merge over a cwd-relative one.
+pub fn autodiscover_project_dirs(input: &Path) -> Vec<PathBuf> {
+    let cwd_chain = env::current_dir()
+        .map(|c| project_dirs_upward(&c))
+        .unwrap_or_default();
+    let input_chain = project_dirs_upward(input);
+
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for dir in cwd_chain.into_iter().rev().chain(input_chain.into_iter().rev()) {
+        if seen.insert(dir.clone()) {
+            out.push(dir);
+        }
+    }
+    out
+}
+
 fn resolve_project_dir(start: &Path) -> Option<PathBuf> {
     if let Ok(p) = env::var(ENV_PROJECT_DIR) {
         let trimmed = p.trim();
@@ -288,6 +348,75 @@ mod tests {
             project_dir_if_present(&input).as_deref(),
             Some(custom.as_path())
         );
+    }
+
+    #[test]
+    fn project_dirs_upward_collects_every_ancestor_not_just_nearest() {
+        let _g = ENV_LOCK.lock().unwrap();
+        env::remove_var(ENV_PROJECT_DIR);
+        let root = tempfile::TempDir::new().unwrap();
+        let root_path = fs::canonicalize(root.path()).unwrap();
+        let outer = root_path.join(DEFAULT_PROJECT_DIR_NAME);
+        fs::create_dir(&outer).unwrap();
+        let leaf = root_path.join("repo").join("sub");
+        fs::create_dir_all(&leaf).unwrap();
+        let inner = leaf.join(DEFAULT_PROJECT_DIR_NAME);
+        fs::create_dir(&inner).unwrap();
+
+        let found = project_dirs_upward(&leaf);
+        assert_eq!(found, vec![inner, outer], "closest first, root last");
+    }
+
+    #[test]
+    fn project_dirs_upward_empty_when_none_exist() {
+        let _g = ENV_LOCK.lock().unwrap();
+        env::remove_var(ENV_PROJECT_DIR);
+        let dir = tempfile::TempDir::new().unwrap();
+        let leaf = dir.path().join("a").join("b");
+        fs::create_dir_all(&leaf).unwrap();
+        assert!(project_dirs_upward(&leaf).is_empty());
+    }
+
+    #[test]
+    fn autodiscover_dedupes_shared_ancestor_between_cwd_and_input() {
+        let _g = ENV_LOCK.lock().unwrap();
+        env::remove_var(ENV_PROJECT_DIR);
+        let root = tempfile::TempDir::new().unwrap();
+        let root_path = fs::canonicalize(root.path()).unwrap();
+        let shared = root_path.join(DEFAULT_PROJECT_DIR_NAME);
+        fs::create_dir(&shared).unwrap();
+        let input = root_path.join("audio.mp3");
+        fs::write(&input, "x").unwrap();
+
+        let orig_cwd = env::current_dir().unwrap();
+        env::set_current_dir(&root_path).unwrap();
+        let found = autodiscover_project_dirs(&input);
+        env::set_current_dir(orig_cwd).unwrap();
+
+        assert_eq!(found.len(), 1, "same .voxdecoder reached via both chains, kept once");
+    }
+
+    #[test]
+    fn autodiscover_input_specific_dir_comes_after_cwd_dir() {
+        let _g = ENV_LOCK.lock().unwrap();
+        env::remove_var(ENV_PROJECT_DIR);
+        let root = tempfile::TempDir::new().unwrap();
+        let root_path = fs::canonicalize(root.path()).unwrap();
+        let cwd_ctx = root_path.join(DEFAULT_PROJECT_DIR_NAME);
+        fs::create_dir(&cwd_ctx).unwrap();
+        let input_dir = root_path.join("elsewhere");
+        fs::create_dir(&input_dir).unwrap();
+        let input_ctx = input_dir.join(DEFAULT_PROJECT_DIR_NAME);
+        fs::create_dir(&input_ctx).unwrap();
+        let input = input_dir.join("audio.mp3");
+        fs::write(&input, "x").unwrap();
+
+        let orig_cwd = env::current_dir().unwrap();
+        env::set_current_dir(&root_path).unwrap();
+        let found = autodiscover_project_dirs(&input);
+        env::set_current_dir(orig_cwd).unwrap();
+
+        assert_eq!(found, vec![cwd_ctx, input_ctx], "input-specific dir wins (loads last)");
     }
 
     #[test]

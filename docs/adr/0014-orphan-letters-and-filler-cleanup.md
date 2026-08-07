@@ -1,6 +1,6 @@
 # ADR 0014 — Orphan Letters and Filler Cleanup
 
-**Status:** Partially implemented — glued-onset wired via `vd-text` → `vd-fix-disfluency`; orphan/hyphen-stutter detect remains in `vd-text` (full CLI apply path for orphans still expanding)  
+**Status:** Implemented — glued-onset, hyphen-stutter, and dictionary-gated orphan-letter removal all wired `vd-text` → `vd-fix-disfluency`, mode-gated (Certain confidence light+, Likely normal+)  
 **Type:** ADR / architectural RFC  
 **Date:** 2026-08-03
 

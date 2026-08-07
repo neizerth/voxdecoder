@@ -1,6 +1,6 @@
 # ADR 0018 — `vd-audio`: Unified Local Entrypoint Submitting to the Runtime
 
-**Status:** Proposed
+**Status:** Implemented — `vd-audio` crate shipped (CLI, interactive wizard, `--docs`, meeting/batch modes)
 **Type:** ADR
 **Date:** 2026-08-05
 

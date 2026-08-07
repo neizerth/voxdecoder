@@ -29,6 +29,7 @@ vd-output = { path = "../../../crates/vd-output" }
 vd-progress = { path = "../../../crates/vd-progress" }
 vd-assets = { path = "../../process/vd-assets" }
 vd-text = { path = "../../../crates/vd-text" }
+zspell = "0.5"
 
 [dev-dependencies]
 assert_cmd = "2"

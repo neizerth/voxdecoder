@@ -124,7 +124,8 @@ impl GigaModel {
     where
         F: FnMut(u32, u32),
     {
-        let ranges = chunk::chunk_ranges(samples.len(), chunk::MAX_CHUNK_SAMPLES);
+        let ranges =
+            chunk::chunk_ranges_with_context(samples.len(), chunk::MAX_CHUNK_SAMPLES, chunk::CONTEXT_SAMPLES);
         if ranges.is_empty() {
             return Ok(Transcript {
                 text: String::new(),
@@ -134,7 +135,8 @@ impl GigaModel {
         }
         let n = ranges.len() as u32;
         if ranges.len() == 1 {
-            let out = self.transcribe_window(samples, 0.0, opts)?;
+            let r = ranges[0];
+            let out = self.transcribe_window(samples, 0.0, r.core_start, r.core_end, opts)?;
             on_chunk(1, n);
             return Ok(out);
         }
@@ -148,9 +150,15 @@ impl GigaModel {
             None
         };
 
-        for (i, (start, end)) in ranges.into_iter().enumerate() {
-            let offset_sec = start as f64 / sr;
-            let part = self.transcribe_window(&samples[start..end], offset_sec, opts.clone())?;
+        for (i, r) in ranges.into_iter().enumerate() {
+            let offset_sec = r.ctx_start as f64 / sr;
+            let part = self.transcribe_window(
+                &samples[r.ctx_start..r.ctx_end],
+                offset_sec,
+                r.core_start,
+                r.core_end,
+                opts.clone(),
+            )?;
             if !part.text.is_empty() {
                 texts.push(part.text);
             }
@@ -170,10 +178,17 @@ impl GigaModel {
         })
     }
 
+    /// Decode `samples` (a context-widened chunk starting at `offset_sec`), then
+    /// trim the result down to words falling inside `[core_start, core_end)`
+    /// (sample offsets relative to the same axis as `offset_sec`). Each chunk is
+    /// authoritative only for its core span — context exists purely to give the
+    /// stateless CTC encoder real acoustic material near the cut, not to be emitted.
     fn transcribe_window(
         &self,
         samples: &[f32],
         offset_sec: f64,
+        core_start: usize,
+        core_end: usize,
         opts: TranscribeOptions,
     ) -> Result<Transcript, ModelError> {
         let features = mel::extract_log_mel(samples, self.mel);
@@ -216,39 +231,39 @@ impl GigaModel {
         let labels = &labels[..enc_len.min(labels.len())];
         let blank = self.card.blank_id();
         let (token_ids, token_frames) = ctc::greedy_collapse_with_frames(labels, blank);
-        let text = self.card.decode_tokens(&token_ids);
 
-        let words = if opts.word_timestamps {
-            Some(
-                frames_to_words(
-                    &self.card,
-                    &token_ids,
-                    &token_frames,
-                    samples.len(),
-                    enc_len,
-                )
-                .into_iter()
-                .map(|mut w| {
-                    w.start += offset_sec;
-                    w.end += offset_sec;
-                    w
-                })
-                .collect(),
-            )
-        } else {
-            None
-        };
+        // sample offsets, relative to this window's start (0 = offset_sec)
+        let ctx_start = offset_sec * f64::from(self.mel.sample_rate);
+        let core_lo = core_start as f64 - ctx_start;
+        let core_hi = core_end as f64 - ctx_start;
+
+        let all_words = frames_to_words(&self.card, &token_ids, &token_frames, samples.len(), enc_len);
+        let sr = f64::from(self.mel.sample_rate);
+        let mut all_words = trim_words_to_core(all_words, core_lo, core_hi, sr);
+        for w in &mut all_words {
+            w.start += offset_sec;
+            w.end += offset_sec;
+        }
+
+        let text = all_words
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
 
         let segments = if text.is_empty() {
             Vec::new()
         } else {
-            let dur = samples.len() as f64 / f64::from(self.mel.sample_rate);
+            let start = all_words.first().map(|w| w.start).unwrap_or(offset_sec);
+            let end = all_words.last().map(|w| w.end).unwrap_or(offset_sec);
             vec![Segment {
                 text: text.clone(),
-                start: offset_sec,
-                end: offset_sec + dur,
+                start,
+                end,
             }]
         };
+
+        let words = if opts.word_timestamps { Some(all_words) } else { None };
 
         Ok(Transcript {
             text,
@@ -256,6 +271,20 @@ impl GigaModel {
             words,
         })
     }
+}
+
+/// Keep only words whose midpoint (in samples, on the window's own time axis)
+/// falls inside `[core_lo, core_hi)`. `core_lo`/`core_hi` are sample offsets, not
+/// clamped to `[0, len)` — words entirely outside the window's core naturally
+/// fail the comparison either way.
+fn trim_words_to_core(words: Vec<Word>, core_lo: f64, core_hi: f64, sample_rate: f64) -> Vec<Word> {
+    words
+        .into_iter()
+        .filter(|w| {
+            let mid = (w.start + w.end) / 2.0 * sample_rate;
+            mid >= core_lo && mid < core_hi
+        })
+        .collect()
 }
 
 fn features_to_btf(mel: &mel::MelSpectrogram) -> Vec<f32> {
@@ -337,5 +366,64 @@ fn pick_device(options: &GigaLoadOptions) -> Result<Device, ModelError> {
             }
             Ok(Device::Cpu)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(text: &str, start: f64, end: f64) -> Word {
+        Word {
+            text: text.to_string(),
+            start,
+            end,
+        }
+    }
+
+    #[test]
+    fn trim_keeps_words_fully_inside_core() {
+        let sr = 16_000.0;
+        let words = vec![word("a", 1.0, 2.0), word("b", 3.0, 4.0)];
+        let out = trim_words_to_core(words, 0.0, 5.0 * sr, sr);
+        assert_eq!(out.len(), 2);
+    }
+
+    #[test]
+    fn trim_drops_words_whose_midpoint_falls_in_left_context() {
+        let sr = 16_000.0;
+        // word entirely before core_lo (2s) — this is context, not core.
+        let words = vec![word("ctx", 0.0, 1.0), word("core", 3.0, 4.0)];
+        let out = trim_words_to_core(words, 2.0 * sr, 10.0 * sr, sr);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].text, "core");
+    }
+
+    #[test]
+    fn trim_drops_words_whose_midpoint_falls_in_right_context() {
+        let sr = 16_000.0;
+        let words = vec![word("core", 1.0, 2.0), word("ctx", 8.0, 9.0)];
+        let out = trim_words_to_core(words, 0.0, 5.0 * sr, sr);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].text, "core");
+    }
+
+    #[test]
+    fn trim_splits_a_word_straddling_the_boundary_by_midpoint() {
+        // A single mis-decoded word whose window spans the cut: goes to whichever
+        // side its midpoint sits on, so it's never counted (or dropped) twice
+        // across adjacent chunks that share this exact boundary.
+        let sr = 16_000.0;
+        let boundary = 5.0 * sr;
+        let straddling = word("boundary", 4.5, 5.4); // midpoint 4.95s, left of 5s
+        let left = trim_words_to_core(vec![straddling.clone()], 0.0, boundary, sr);
+        let right = trim_words_to_core(vec![straddling], boundary, 10.0 * sr, sr);
+        assert_eq!(left.len(), 1);
+        assert!(right.is_empty());
+    }
+
+    #[test]
+    fn trim_empty_input_is_empty() {
+        assert!(trim_words_to_core(Vec::new(), 0.0, 100.0, 16_000.0).is_empty());
     }
 }

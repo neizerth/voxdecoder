@@ -120,6 +120,19 @@ pub fn document() -> Value {
                     "responses": { "200": { "description": "Cancelled Job" } }
                 }
             },
+            "/jobs/{id}/artifacts": {
+                "get": {
+                    "tags": ["Execution"],
+                    "summary": "List Job artifacts",
+                    "parameters": [{
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": { "type": "string" }
+                    }],
+                    "responses": { "200": { "description": "Artifact list" } }
+                }
+            },
             "/jobs/{id}/events": {
                 "get": {
                     "tags": ["Events"],

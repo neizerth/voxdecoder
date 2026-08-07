@@ -74,7 +74,9 @@ vdctl wait [--timeout N]
 ```
 
 `ensure` — start Runtime only if it is not already reachable (safe for Skills / agents).
-`up` — same start path; prints “already running” when reachable.
+`up` — same start path; prints “already running” when reachable. Also stops every live
+process whose executable is this install’s `vd-mcp` (stdio copies from Cursor/Claude
+included), then starts the managed UDS gateway when `auto_start_mcp = true`.
 
 ---
 
@@ -92,6 +94,9 @@ vdctl mcp install --exclude vd-meeting
 vdctl mcp install --no-skills
 vdctl mcp install --dry-run
 ```
+
+`mcp start` / `stop` / `restart` and `vdctl up` kill **all** matching `vd-mcp` processes for this
+install (not only the pid-file gateway), so duplicate stdio sessions do not linger after rebuild.
 
 Default `install` (ADR 0005): sync Skills → `$VD_HOME/skills` → build `voxdecoder.mcpb` → install Bundle into AI apps → verify.
 

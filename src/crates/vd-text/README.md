@@ -1,25 +1,43 @@
 # vd-text
 
-Shared local linguistic primitives for `vd-fix-*` CLIs (ADR 0013).
+Shared local linguistic primitives for `vd-fix-*` CLIs ([ADR 0013](../../../docs/adr/0013-local-linguistic-infrastructure.md)).
 
-**Status: Rust-native pieces only.** No CLI, no business logic — a library crate other `vd-fix-*` binaries call into, same shape as `vd-artifact` / `vd-output` / `vd-progress`.
+**Status: Implemented** (optional Python sidecar for Natasha/razdel). No CLI, no cleanup policy — a library crate other binaries call into, same shape as `vd-artifact` / `vd-output` / `vd-progress`.
 
 ## Owns
 
-- **`term_matcher`** — deterministic multi-pattern terminology matching, `variant -> canonical`, backed by `aho-corasick`. Case-sensitive by default; `TermMatcher::new_ascii_case_insensitive` for ASCII-only case folding.
-- **`similarity`** — `edit_distance` / `similarity_ratio` (normalized Levenshtein), backed by `strsim`. One shared implementation instead of `vd-fix-asr`'s `context_fuzzy` and `vd-fix-overlap`'s `overlap::detect` each carrying their own hand-rolled copy (not migrated yet — see below).
+| Module | What |
+|---|---|
+| **`similarity`** | `edit_distance`, `similarity_ratio`, `asr_near_duplicate_ratio` (`strsim`) |
+| **`term_matcher`** | Aho-Corasick `variant → canonical` (ASCII case-insensitive ctor available) |
+| **`linguistics`** | Optional `vd-text-py` adapters: tokenize / sentence_split / morph |
+| **`rule_engine`** | YAML rule load + confidence filter (coexists with ADR 0010 Stage/Rule) |
+| **`language_packs`** | Language-specific rule/data hooks (`language_packs/*.yaml`) |
+| **`disfluency`** | Shared heuristics (e.g. glued onset) |
 
-## Does not own (yet)
+## Does not own
 
-Per ADR 0013: tokenization, sentence segmentation, morphology, and the declarative rule engine all need either a Natasha/razdel subprocess bridge (not built) or a resolved design question (rule-engine duplication with ADR 0010's Stage/Rule model, also not resolved). See [`docs/adr/0013-local-linguistic-infrastructure.md`](../../../docs/adr/0013-local-linguistic-infrastructure.md) for the full picture and what's still open.
+Transcript cleanup *pipelines*, layout/terminology *product* policy, diarization, meeting assembly, TimeMap (→ `vd-artifact`).
 
-## Migrating existing hand-rolled implementations
+## Optional sidecar
 
-Not done as part of adding this crate — a natural follow-up, not attempted here to keep this change reviewable on its own:
+```bash
+cd src/python/vd-text-py && pip install -e .
+# PATH must resolve `vd-text-py`
+```
 
-- `vd-fix-asr/src/asr/context_fuzzy.rs::edit_distance` → `vd_text::similarity::edit_distance`
-- `vd-fix-overlap/src/overlap/detect.rs::edit_distance`/`similarity_ratio` → `vd_text::similarity::*`
-- `vd-fix-terms`'s per-token `HashMap` lexicon lookup could adopt `term_matcher` for substring/multi-word term matching (its current exact-whole-token lookup doesn't need it, but any future substring-matching requirement would)
+If the sidecar is missing, `linguistics::*` returns `SidecarUnavailable` — callers skip that enhancement. Default `vd-fix-asr` never requires Python.
+
+See [`vd-text-py/README.md`](../../python/vd-text-py/README.md).
+
+## Callers (today)
+
+- `vd-fix-asr` — fuzzy dictionary distance via `similarity`
+- `vd-fix-overlap` / meeting merge — `asr_near_duplicate_ratio`
+- `vd-fix-disfluency` — glued-onset helper
+- `vd-pipeline` meeting split — `similarity_ratio`
+
+Follow-ups: `TermMatcher` in `vd-fix-terms`, optional razdel in `vd-fix-layout`, RuleEngine `apply`.
 
 ```bash
 cargo test -p vd-text

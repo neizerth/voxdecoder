@@ -44,10 +44,9 @@ pub fn start(platform: &Platform) -> Result<(), Error> {
             bin.display()
         )));
     }
-    if status_running(platform) {
-        eprintln!("MCP already running");
-        return Ok(());
-    }
+    // Always clear pid-file + stray stdio/UDS copies of *this* install's binary
+    // before spawn — otherwise Cursor/Claude leave duplicate gateways around.
+    let _ = stop_all(platform);
 
     fs::create_dir_all(platform.data_dir.join("vdctl")).map_err(|e| Error::Message(e.to_string()))?;
     let log = platform.data_dir.join("vdctl").join("mcp.log");
@@ -82,30 +81,65 @@ pub fn start(platform: &Platform) -> Result<(), Error> {
 }
 
 pub fn stop(platform: &Platform) -> Result<(), Error> {
-    let path = paths::mcp_pid_path(&platform.data_dir);
-    if let Ok(raw) = fs::read_to_string(&path) {
+    stop_all(platform)
+}
+
+/// Kill the managed MCP pid (if any) and every live process whose executable is
+/// this platform's `vd-mcp` binary (stdio sessions from Cursor/Claude included).
+pub fn stop_all(platform: &Platform) -> Result<(), Error> {
+    let bin = platform.vd_mcp();
+    let mut killed = Vec::new();
+
+    let pid_path = paths::mcp_pid_path(&platform.data_dir);
+    if let Ok(raw) = fs::read_to_string(&pid_path) {
         if let Ok(pid) = raw.trim().parse::<u32>() {
-            #[cfg(unix)]
-            {
-                let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+            if terminate_pid(pid) {
+                killed.push(pid);
             }
-            #[cfg(windows)]
-            {
-                let _ = Command::new("taskkill")
-                    .args(["/PID", &pid.to_string(), "/F"])
-                    .status();
-            }
-            let _ = fs::remove_file(&path);
-            eprintln!("MCP stopped");
-            return Ok(());
+        }
+        let _ = fs::remove_file(&pid_path);
+    }
+
+    for pid in list_vd_mcp_pids(&bin) {
+        if killed.contains(&pid) {
+            continue;
+        }
+        if terminate_pid(pid) {
+            killed.push(pid);
         }
     }
-    Ok(())
+
+    if killed.is_empty() {
+        Ok(())
+    } else {
+        eprintln!(
+            "MCP stopped ({})",
+            killed
+                .iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        Ok(())
+    }
 }
 
 pub fn restart(platform: &Platform) -> Result<(), Error> {
-    stop(platform)?;
+    stop_all(platform)?;
     start(platform)
+}
+
+/// After Runtime is up: drop duplicate `vd-mcp` processes for this install, then
+/// start the managed gateway when `auto_start_mcp` is set.
+pub fn reconcile_after_up(platform: &Platform, auto_start: bool) -> Result<(), Error> {
+    if !platform.vd_mcp().is_file() {
+        return Ok(());
+    }
+    stop_all(platform)?;
+    if auto_start {
+        start(platform)?;
+    }
+    Ok(())
 }
 
 pub fn build(platform: &Platform, dry_run: bool) -> Result<(), Error> {
@@ -657,13 +691,21 @@ pub fn list(platform: &Platform, json: bool) -> Result<(), Error> {
 }
 
 fn status_running(platform: &Platform) -> bool {
-    let path = paths::mcp_pid_path(&platform.data_dir);
+    !list_vd_mcp_pids(&platform.vd_mcp()).is_empty()
+        || pid_file_alive(&paths::mcp_pid_path(&platform.data_dir))
+}
+
+fn pid_file_alive(path: &std::path::Path) -> bool {
     let Ok(raw) = fs::read_to_string(path) else {
         return false;
     };
     let Ok(pid) = raw.trim().parse::<u32>() else {
         return false;
     };
+    pid_is_alive(pid)
+}
+
+fn pid_is_alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
         Command::new("kill")
@@ -676,6 +718,92 @@ fn status_running(platform: &Platform) -> bool {
     {
         let _ = pid;
         true
+    }
+}
+
+fn terminate_pid(pid: u32) -> bool {
+    if !pid_is_alive(pid) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        let term_ok = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !term_ok && !pid_is_alive(pid) {
+            // Already gone (race) — treat as cleaned up.
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        if pid_is_alive(pid) {
+            let _ = Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .status();
+        }
+        true
+    }
+    #[cfg(windows)]
+    {
+        Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+}
+
+/// PIDs whose argv0 is this install's `vd-mcp` (not Claude/Cursor that merely
+/// mention the path in `--mcp-config` JSON).
+fn list_vd_mcp_pids(bin: &std::path::Path) -> Vec<u32> {
+    #[cfg(unix)]
+    {
+        let Ok(out) = Command::new("pgrep").args(["-x", "vd-mcp"]).output() else {
+            return Vec::new();
+        };
+        if !out.status.success() && out.stdout.is_empty() {
+            return Vec::new();
+        }
+        let bin_s = bin.to_string_lossy();
+        let mut pids = Vec::new();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let Ok(pid) = line.trim().parse::<u32>() else {
+                continue;
+            };
+            if mcp_argv0_is_ours(pid, &bin_s) {
+                pids.push(pid);
+            }
+        }
+        pids
+    }
+    #[cfg(windows)]
+    {
+        let _ = bin;
+        Vec::new()
+    }
+}
+
+fn mcp_argv0_is_ours(pid: u32, bin: &str) -> bool {
+    let Ok(out) = Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "args="])
+        .output()
+    else {
+        return false;
+    };
+    let args = String::from_utf8_lossy(&out.stdout);
+    let Some(first) = args.split_whitespace().next() else {
+        return false;
+    };
+    if first == bin {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(first),
+        std::fs::canonicalize(bin),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
     }
 }
 

@@ -1,6 +1,6 @@
 # ADR 0009 — Skills Packaging and Distribution
 
-**Status:** Proposed  
+**Status:** Implemented — `packaging/skills/package.sh` + `dist/skills` shipped  
 **Type:** ADR  
 **Date:** 2026-08-03
 

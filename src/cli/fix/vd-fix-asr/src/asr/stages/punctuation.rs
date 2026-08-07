@@ -134,12 +134,94 @@ impl Rule for RemoveSpaceBeforeMark {
     }
 }
 
+/// Runs of 2+ identical marks separated only by whitespace collapse to one:
+/// `круто. .` → `круто.`. Unlike [`CollapseDuplicateMarks`], this tolerates the
+/// gap — the shape produced when two chunks meet at a stitch boundary (ADR 0020
+/// Tier 0 #4) and each side independently closed/reopened the same mark.
+struct CollapseMarkAcrossSpace;
+impl Rule for CollapseMarkAcrossSpace {
+    fn category(&self) -> RuleCategory {
+        RuleCategory::Punctuation
+    }
+
+    fn apply(&self, input: &str) -> (String, Vec<RuleHit>) {
+        let chars: Vec<char> = input.chars().collect();
+        let mut out = String::with_capacity(input.len());
+        let mut hits = Vec::new();
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            if SPACE_GUARDED_MARKS.contains(&c) {
+                let mut j = i + 1;
+                let space_start = j;
+                while j < chars.len() && chars[j] == ' ' {
+                    j += 1;
+                }
+                if space_start < j && j < chars.len() && chars[j] == c {
+                    let mut end = j + 1;
+                    while end < chars.len() && chars[end] == c {
+                        end += 1;
+                    }
+                    out.push(c);
+                    hits.push(hit(
+                        "punctuation:mark-across-space",
+                        chars[i..end].iter().collect(),
+                        c.to_string(),
+                    ));
+                    i = end;
+                    continue;
+                }
+            }
+            out.push(c);
+            i += 1;
+        }
+        (out, hits)
+    }
+}
+
+/// A comma directly followed by a terminal mark (`.`/`!`/`?`) drops the comma:
+/// `круто,.` → `круто.`. This is the stitch-boundary shape where one chunk
+/// closes a clause with a comma right where the next chunk's decode believes a
+/// sentence ends — the terminal mark wins.
+struct DropCommaBeforeTerminal;
+impl Rule for DropCommaBeforeTerminal {
+    fn category(&self) -> RuleCategory {
+        RuleCategory::Punctuation
+    }
+
+    fn apply(&self, input: &str) -> (String, Vec<RuleHit>) {
+        let chars: Vec<char> = input.chars().collect();
+        let mut out = String::with_capacity(input.len());
+        let mut hits = Vec::new();
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i] == ','
+                && i + 1 < chars.len()
+                && matches!(chars[i + 1], '.' | '!' | '?')
+            {
+                hits.push(hit(
+                    "punctuation:comma-before-terminal",
+                    format!(",{}", chars[i + 1]),
+                    chars[i + 1].to_string(),
+                ));
+                i += 1;
+                continue;
+            }
+            out.push(chars[i]);
+            i += 1;
+        }
+        (out, hits)
+    }
+}
+
 pub fn stage() -> RuleStage {
     RuleStage::new(
         StageId::Punctuation,
         vec![
             Box::new(CollapseEllipsis),
             Box::new(CollapseDuplicateMarks),
+            Box::new(CollapseMarkAcrossSpace),
+            Box::new(DropCommaBeforeTerminal),
             Box::new(RemoveSpaceBeforeMark),
         ],
     )

@@ -177,10 +177,11 @@ fn preview_input(step: &Step, job: &Job, working_dir: &Path) -> Result<Option<Pa
             Ok(Some(resolve_against(working_dir, audio)))
         }
         Capability::PrepareContext => {
-            let docs = job.context.docs.as_ref().ok_or_else(|| {
-                JobError::Usage("prepare-context needs context.docs or step.inputs".into())
-            })?;
-            Ok(Some(resolve_against(working_dir, docs)))
+            // No docs → placeholder path that does not exist; executor writes empty assets.
+            Ok(Some(match &job.context.docs {
+                Some(docs) => resolve_against(working_dir, docs),
+                None => working_dir.join(".vd-assets-empty"),
+            }))
         }
         Capability::FixCasing
         | Capability::FixAsr
@@ -482,14 +483,10 @@ pub fn exec_input(
                 .ok_or_else(|| JobError::Usage("missing input.audio".into()))?;
             Ok(resolve_against(working_dir, audio))
         }
-        Capability::PrepareContext => {
-            let docs = job
-                .context
-                .docs
-                .as_ref()
-                .ok_or_else(|| JobError::Usage("missing context.docs".into()))?;
-            Ok(resolve_against(working_dir, docs))
-        }
+        Capability::PrepareContext => Ok(match &job.context.docs {
+            Some(docs) => resolve_against(working_dir, docs),
+            None => working_dir.join(".vd-assets-empty"),
+        }),
         Capability::ImportUrl => {
             if let Some(url) = step.options.get("url").and_then(ArgValue::as_string) {
                 Ok(PathBuf::from(url))

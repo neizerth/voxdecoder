@@ -3,7 +3,35 @@
 use std::fs;
 
 use tempfile::TempDir;
-use vd_assets::{is_assets_dir, load_dictionary, write_terms, DictionaryOptions};
+use vd_assets::{is_assets_dir, load_dictionary, sibling_dict_files, write_terms, DictionaryOptions};
+
+#[test]
+fn sibling_dict_files_finds_loose_terms_next_to_audio() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("audio.mp3"), "x").unwrap();
+    fs::write(dir.path().join("terms.yml"), "version: 1\nentries: []\n").unwrap();
+    fs::write(dir.path().join("coaching.dict.yaml"), "version: 1\nentries: []\n").unwrap();
+    fs::write(dir.path().join("notes.txt"), "not a glossary").unwrap();
+
+    let found = sibling_dict_files(dir.path());
+    let names: Vec<_> = found
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["coaching.dict.yaml", "terms.yml"]);
+}
+
+#[test]
+fn sibling_dict_files_empty_dir_is_empty() {
+    let dir = TempDir::new().unwrap();
+    assert!(sibling_dict_files(dir.path()).is_empty());
+}
+
+#[test]
+fn sibling_dict_files_missing_dir_is_empty_not_error() {
+    let dir = TempDir::new().unwrap();
+    assert!(sibling_dict_files(&dir.path().join("nope")).is_empty());
+}
 
 #[test]
 fn loads_yaml_and_writes_terms() {

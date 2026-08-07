@@ -17,9 +17,12 @@ use crate::resolve::{self, Platform};
 pub fn up(platform: &Platform, config: &PlatformConfig) -> Result<(), Error> {
     if client::reachable(platform) {
         eprintln!("Runtime already running");
-        return Ok(());
+    } else {
+        start_runtime(platform, config)?;
     }
-    start_runtime(platform, config)
+    // Drop stray Cursor/Claude stdio `vd-mcp` copies; restart managed gateway
+    // when `auto_start_mcp` is on.
+    crate::mcp::reconcile_after_up(platform, config.auto_start_mcp)
 }
 
 /// Ensure Runtime is ready: no-op if already running, otherwise start it.
@@ -29,7 +32,8 @@ pub fn ensure(platform: &Platform, config: &PlatformConfig) -> Result<(), Error>
         return Ok(());
     }
     eprintln!("Runtime not running — starting…");
-    start_runtime(platform, config)
+    start_runtime(platform, config)?;
+    crate::mcp::reconcile_after_up(platform, config.auto_start_mcp)
 }
 
 fn start_runtime(platform: &Platform, config: &PlatformConfig) -> Result<(), Error> {
@@ -87,10 +91,6 @@ fn start_runtime(platform: &Platform, config: &PlatformConfig) -> Result<(), Err
 
     wait_ready(platform, Duration::from_secs(30))?;
     eprintln!("Runtime started (pid {})", child.id());
-
-    if config.auto_start_mcp {
-        crate::mcp::start(platform)?;
-    }
     Ok(())
 }
 

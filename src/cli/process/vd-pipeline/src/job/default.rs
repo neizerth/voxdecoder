@@ -161,7 +161,7 @@ pub fn default_job(args: &DefaultJobArgs) -> Job {
             audio: Some(args.audio.clone()),
         },
         context: JobContext {
-            docs: Some(args.docs.clone().unwrap_or_else(|| PathBuf::from("."))),
+            docs: args.docs.clone(),
             assets: None,
         },
         output: JobOutput {

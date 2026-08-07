@@ -36,7 +36,7 @@ fn dry_run_default_json() {
     assert_eq!(steps[3]["use"], "fix-casing");
     assert_eq!(steps[5]["use"], "fix-disfluency");
     assert_eq!(steps[7]["use"], "fix-layout");
-    assert_eq!(v["context"]["docs"], ".");
+    assert!(v["context"].get("docs").is_none() || v["context"]["docs"].is_null());
 }
 
 #[test]

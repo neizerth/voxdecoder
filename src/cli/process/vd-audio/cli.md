@@ -62,7 +62,7 @@ vd-audio recording.wav --docs ./docs
 | `--asr` | — | `gigaam` | Transcribe engine → request `engine` |
 | `--model` | `-m` | — | → request `model` |
 | `--device` | — | — | → request `device` |
-| `--docs` | — | — | Context materials → request `docs` (single-audio) / `role: context` input (meeting) |
+| `--docs` | — | — | Context materials → request `docs` (single-audio) / `role: context` input (meeting). If unset, cwd is considered when it has ≤10 text/Office/PDF files. Larger folders prompt **Use as context? (default No)**. |
 | `--output-dir` | `-d` | — | → request `output_dir` |
 | `--working-dir` | — | cwd | → request `working_dir` |
 | `--dry-run` | — | — | `plan.audio`/`plan.meeting` with `execute: false` — print the planned Job, submit nothing |
@@ -89,14 +89,15 @@ The prompt uses the same terminal menu (`vd_pipeline::interactive::run`) as `vd-
 
 ## Meeting path: classification + confirm
 
-When the meeting path is taken (explicit `--meeting`, or chosen at the prompt), inputs go through the same flow `vd-meeting --interactive` uses:
+When the meeting path is taken (explicit `--meeting`, or chosen at the prompt), inputs go through:
 
-1. `vd_classify::classify_inputs(&paths)` — proposes `role` (`room`/`participant`), `name`, `gender` per file.
-2. Accept/edit/drop menu (`vd_pipeline::interactive::run`) — same `role=…,name=…,gender=…` edit format.
-3. `crate::paths`-style context-folder auto-detect, offered the same way.
-4. Confirmed list → `MeetingPlanRequest.inputs` (`ClassifiedInput` → `MeetingInput`; shapes already align field-for-field).
+1. `vd_classify::classify_inputs` + Accept/Edit/Drop per file (`role` / `name` / `gender`).
+2. Optional “other participants beyond recorded tracks?” prompt.
+3. **Duration alignment** (when lengths differ): show durations → Choices: (1) same start (2) different times (3) **Determine automatically** (**default**). Auto = mix-match head @0 vs @late-join. Sets `meeting.alignment.mode`. Skipped when durations match.
+4. Overwrite / leftovers prompt when prior artifacts exist.
+5. Submit `plan.meeting` with confirmed `inputs` (+ alignment / extra participants when set).
 
-Non-interactive (`--batch`, or `--meeting` with `--quiet`/non-TTY) skips the menu and submits the classifier's proposal as-is.
+Non-interactive / EOF on the duration prompt errors out when lengths differ (do not silently keep planner default `longest`/`pad-start`).
 
 ---
 

@@ -24,8 +24,11 @@ pub fn detect_stutter(text: &str) -> Option<(usize, usize, Confidence)> {
     None
 }
 
-/// Detect orphan letters — single letters used as hesitation.
-/// Confidence depends on context and length.
+/// Structural half of orphan-letter detection: true for ANY single alphabetic
+/// token, real word or not ("я", "a", "i" all match). Callers must gate this
+/// with [`super::dictionary::OrphanLetterDictionary`] first (see
+/// `DisfluencyDetector::is_orphan_letter`) — using this function alone would
+/// flag meaningful standalone words as removable hesitation.
 pub fn detect_orphan_letter(text: &str) -> Option<(usize, usize, Confidence)> {
     let trimmed = text.trim();
 
@@ -41,6 +44,13 @@ pub fn detect_orphan_letter(text: &str) -> Option<(usize, usize, Confidence)> {
     }
 
     Some((0, text.len(), Confidence::Likely))
+}
+
+/// Collapse a detected stutter (`я-я` -> `я`, `н-н-ну` -> `ну`, `и-и-и` -> `и`):
+/// the repeated syllable is dropped, keeping only the final hyphen-joined part.
+pub fn collapse_stutter(text: &str) -> Option<String> {
+    detect_stutter(text)?;
+    text.rsplit('-').next().map(str::to_string)
 }
 
 /// Detect repeated words (филлеры ну... ну..., да-да-да).
@@ -146,6 +156,14 @@ mod tests {
 
         // Not a stutter
         assert!(detect_stutter("по-тому").is_none());
+    }
+
+    #[test]
+    fn test_collapse_stutter() {
+        assert_eq!(collapse_stutter("я-я").as_deref(), Some("я"));
+        assert_eq!(collapse_stutter("н-н-ну").as_deref(), Some("ну"));
+        assert_eq!(collapse_stutter("и-и-и").as_deref(), Some("и"));
+        assert_eq!(collapse_stutter("по-тому"), None);
     }
 
     #[test]

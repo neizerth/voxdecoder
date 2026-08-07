@@ -5,6 +5,7 @@ mod context_fuzzy;
 mod fixer;
 pub mod lang;
 pub mod report;
+mod ru_dictionary;
 pub mod rule;
 pub mod stages;
 

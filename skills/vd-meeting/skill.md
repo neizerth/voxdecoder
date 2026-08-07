@@ -54,11 +54,12 @@ If both a file and a URL appear for the **same** input, ask which one to use (XO
    - accompanying docs/materials → `role: context` — **`path` / `uri` only** (no `url`)
 3. Infer **speaker gender** from names in filenames (or known participant labels) when the user’s prompt does not state it (see **Gender**). Confirm uncertain guesses before execute.
 4. Ask whether the conversation had **participants beyond the recorded tracks** — see **Participants beyond recorded tracks**. Optional; one short question, skippable.
-5. If a **shared mix** and **participant tracks** both exist, ask how to use the mix (**Choices UX**, numbered) — see **Mix + tracks**:
+5. **Duration alignment** (see **Duration alignment**) — when track lengths differ, present **Choices UX** with three options; **default = Determine automatically**. Set `meeting.alignment.mode` before execute. Skip when durations match.
+6. If a **shared mix** and **participant tracks** both exist, ask how to use the mix (**Choices UX**, numbered) — see **Mix + tracks**:
    1. Diarize on mix
    2. Align to mix without diarize (recommended if they decline diarize)
    3. Tracks only (ignore mix)
-6. Preprocess **speed** (shorter ASR wall time; timestamps remapped via TimeMap):
+7. Preprocess **speed** (shorter ASR wall time; timestamps remapped via TimeMap):
    - **Default: 1× (no speedup)** → **omit** `speed` unless the user picks otherwise.
    - Always show a **numbered choice list** with the default marked (see **Choices UX**):
      1. **1× / no speedup** (default) → omit `speed`
@@ -66,11 +67,11 @@ If both a file and a URL appear for the **same** input, ask which one to use (XO
      3. **2.0×** → `speed: 2.0`
      4. **2.2×** → `speed: 2.2`
    - Prefer 1× for quality (punctuation, rare words, meeting dialogue). Speedup trades quality for wall time.
-7. Confirm the assembled `inputs` + meeting model + speed with the user (include URLs, mix mode, any `subtitles` choices).
-8. **Artifact output location** (see section below) — **required** absolute `working_dir` / `output.dir` = conversation project folder. **Refuse** `execute: true` if unset or if it would land in the VoxDecoder checkout while the chat project is elsewhere.
-9. **Prior run / leftovers** (see section below) — if intermediates or meeting artifacts already exist next to the media **or** in the chosen output dir, ask overwrite vs continue **before** execute.
-10. Call `process_meeting` with `execute: true` only after confirmation. When using the default, **omit** `speed` (do not pass `2.0`). Pass `overwrite: true` only when the user chose a fresh reprocess. Always pass absolute `working_dir` (and `output.dir` when set).
-11. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
+8. Confirm the assembled `inputs` + meeting model + alignment mode + speed with the user (include URLs, mix mode, any `subtitles` choices).
+9. **Artifact output location** (see section below) — **required** absolute `working_dir` / `output.dir` = conversation project folder. **Refuse** `execute: true` if unset or if it would land in the VoxDecoder checkout while the chat project is elsewhere.
+10. **Prior run / leftovers** (see section below) — if intermediates or meeting artifacts already exist next to the media **or** in the chosen output dir, ask overwrite vs continue **before** execute.
+11. Call `process_meeting` with `execute: true` only after confirmation. When using the default, **omit** `speed` (do not pass `2.0`). Pass `overwrite: true` only when the user chose a fresh reprocess. Always pass absolute `working_dir` (and `output.dir` when set). Pass `meeting.alignment.mode` when the duration prompt chose one.
+12. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
 
 ## Artifact output location
 
@@ -111,10 +112,10 @@ Never invent a third option like «delete work dir by hand» unless the user ask
 
 ## Choices UX
 
-Whenever the user must pick among options (mix mode, speed, overwrite vs continue, confirm run, post-result actions):
+Whenever the user must pick among options (mix mode, duration alignment, speed, overwrite vs continue, confirm run, post-result actions):
 
 - Present **numbered options** (1 / 2 / 3 …), one line each — so the client can render selectable choices.
-- Mark the default explicitly, e.g. `1. 1× / no speedup (default)`.
+- Mark the default explicitly, e.g. `3. Determine automatically (default)` for duration alignment, or `1. 1× / no speedup (default)` for speed.
 - Do **not** bury options inside a single prose paragraph (“ok, or 1.5/2.2/none?”).
 - One question block at a time when possible; avoid stacking unrelated free-form prompts.
 - For **cleanup strategies**, use AskUserQuestion **`multiSelect: true`** (see **Conservative transcript cleanup**). Next appears only after **≥1** option is selected. To decline cleanup / optional style, use the client **Skip** control — do **not** add a Skip / None option inside the question.
@@ -170,6 +171,22 @@ Then, **optionally**, offer to name any of the unrecorded ones, comma-separated,
 
 - The **count** (`expected`) is the one part that can plausibly help diarization itself — real backends (pyannote/NeMo) accept a speaker-count hint directly in their clustering step. Not wired to `vd-diarize` yet (stub only today), but worth collecting regardless since the schema already carries it.
 - **Gender/child** (`known[].constraints`) do **not** feed the diarization algorithm — pyannote/NeMo cluster on voice embeddings, not declared demographics. Their value is downstream: once a diarized voice is matched to a person, gender/child give the transcript the right name and pronoun. **Do not tell the user gender improves diarization accuracy** — it doesn't, today. See [ADR 0019](../../docs/adr/0019-unrecorded-participant-hints.md).
+
+## Duration alignment
+
+Probe durations of accepted room + participant media (`ffprobe` / equivalent). **If lengths match** (within ~50 ms), skip — no pad needed.
+
+**If lengths differ**, show each track’s duration and present **Choices UX** (required — one numbered block):
+
+1. Yes — same start (shorter ended earlier) → `meeting.alignment.mode: end` (`pad-end`)
+2. No — started at different times → ask which track started earlier
+   - longest / room earlier → `start` (`pad-start`)
+   - shorter earlier → `end`
+3. Determine automatically (match tracks to mix) **(default)** → compare a short head of each shorter participant against the mix at `0` (same start) vs `mix_dur − part_dur` (late join); Pearson on amplitude envelopes. Use confident match, else best-effort, else fall back to `end`.
+
+Mark option **3** as default in the prompt text, e.g. `3. Determine automatically (default)`. If the user accepts the default / skips clarifying, run auto and pass the resulting mode.
+
+`vd-audio --meeting` uses the same three options (Enter = auto). Do **not** silently keep planner default `longest` / `pad-start`.
 
 ## Mix + tracks
 
@@ -448,6 +465,8 @@ Goal: **highest-confidence corrections allowed by the selected strategies, in th
 ```text
 # Mix + speakers + docs (default: omit speed = 1×)
 process_meeting inputs=[room:mix.wav, participant:alice.wav, context:./docs] → …
+# Track lengths differ → Choices: 1 same-start / 2 different-times / 3 auto (default)
+process_meeting … + meeting.alignment.mode: end|start → …
 # Video mix → extract-audio inside preprocess
 process_meeting inputs=[room:meeting.mp4] + diarization → …
 # Single room recording from YouTube / http(s)

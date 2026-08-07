@@ -137,7 +137,9 @@ fn route(engine: &Engine, method: &str, path: &str, body: Option<Value>) -> (u16
             }
         }
         ("GET", p) => {
-            if let Some(id) = job_id_path(p) {
+            if let Some(id) = job_action_id(p, "artifacts") {
+                forward(engine, "artifact.list", Some(json!({"id": id})))
+            } else if let Some(id) = job_id_path(p) {
                 forward(engine, "job.status", Some(json!({"id": id})))
             } else {
                 (404, json!({"error": "not found"}))

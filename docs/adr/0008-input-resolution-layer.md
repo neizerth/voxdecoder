@@ -1,6 +1,6 @@
 # ADR 0008 — Input Resolution Layer
 
-**Status:** Proposed  
+**Status:** Implemented — `vd-input` crate shipped (`resolve.rs`/`resolved.rs`/`source.rs`), consumed by `vd-pipeline`'s default job  
 **Type:** ADR  
 **Date:** 2026-08-03
 

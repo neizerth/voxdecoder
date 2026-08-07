@@ -68,6 +68,7 @@ pub fn build_meeting_request(
     working_dir: Option<&PathBuf>,
     overwrite: bool,
     extra_participants: Option<&AdditionalParticipants>,
+    alignment_mode: Option<&str>,
 ) -> Value {
     let mut req = json!({
         "inputs": inputs,
@@ -81,6 +82,12 @@ pub fn build_meeting_request(
     });
     if let Some(extra) = extra_participants {
         req["meeting"] = json!({ "participants": participants_json(inputs_participant_count(&req), extra) });
+    }
+    if let Some(mode) = alignment_mode {
+        if req.get("meeting").is_none() {
+            req["meeting"] = json!({});
+        }
+        req["meeting"]["alignment"] = json!({ "mode": mode });
     }
     req
 }
@@ -145,7 +152,7 @@ fn call_rpc(endpoint: &Endpoint, method: &str, params: Value) -> Result<Value, S
 /// Returns None if the job is still running (or the response is malformed) — caller keeps polling.
 fn terminal_status(response: &Value) -> Option<&str> {
     let status = response.get("status")?.as_str()?;
-    if status == "completed" || status == "failed" {
+    if matches!(status, "completed" | "failed" | "cancelled") {
         Some(status)
     } else {
         None
@@ -173,6 +180,8 @@ pub fn poll_job(
 ) -> Result<Value, String> {
     let mut last_fp: Option<String> = None;
     let mut attempt = 0usize;
+    let started = std::time::Instant::now();
+    let mut eta_tracker = crate::progress::EtaTracker::new();
     loop {
         if let Some(max) = max_attempts {
             if attempt >= max {
@@ -186,7 +195,19 @@ pub fn poll_job(
         let response = call_rpc(endpoint, "job.status", job_status_params(job_id))?;
 
         if let Some(p) = progress {
-            crate::progress::emit_status(p, &response, &mut last_fp);
+            let processed = response
+                .get("processed")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let total = response.get("total").and_then(|v| v.as_u64());
+            let eta = eta_tracker.observe(processed, total);
+            crate::progress::emit_status(
+                p,
+                &response,
+                &mut last_fp,
+                started.elapsed().as_secs(),
+                eta.as_deref(),
+            );
         }
 
         if terminal_status(&response).is_some() {
@@ -681,10 +702,47 @@ mod tests {
             None,
             false,
             None,
+            None,
         );
         assert_eq!(req["inputs"].as_array().unwrap().len(), 2);
         assert_eq!(req["overwrite"], false);
         assert!(req.get("meeting").is_none());
+    }
+
+    #[test]
+    fn build_meeting_request_with_alignment_mode() {
+        let inputs = vec![json!({"role": "room", "path": "mix.wav"})];
+        let req = super::build_meeting_request(
+            inputs, None, None, None, None, None, None, false, None, Some("end"),
+        );
+        assert_eq!(req["meeting"]["alignment"]["mode"], "end");
+    }
+
+    #[test]
+    fn build_meeting_request_alignment_preserves_participants() {
+        use crate::participants::{AdditionalParticipants, CountHint};
+        let inputs = vec![json!({"role": "room", "path": "mix.wav"})];
+        let extra = AdditionalParticipants {
+            count: CountHint {
+                min: 1,
+                max: Some(1),
+            },
+            named: Vec::new(),
+        };
+        let req = super::build_meeting_request(
+            inputs,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            Some(&extra),
+            Some("start"),
+        );
+        assert_eq!(req["meeting"]["alignment"]["mode"], "start");
+        assert_eq!(req["meeting"]["participants"]["expected"]["min"], 2);
     }
 
     #[test]
@@ -702,7 +760,7 @@ mod tests {
             named: Vec::new(),
         };
         let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, Some(&extra),
+            inputs, None, None, None, None, None, None, false, Some(&extra), None,
         );
         // 2 recorded + hint(5-7) = 7-9.
         assert_eq!(req["meeting"]["participants"]["expected"]["min"], 7);
@@ -733,7 +791,7 @@ mod tests {
             ],
         };
         let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, Some(&extra),
+            inputs, None, None, None, None, None, None, false, Some(&extra), None,
         );
         let known = req["meeting"]["participants"]["known"].as_array().unwrap();
         assert_eq!(known.len(), 2);
@@ -758,7 +816,7 @@ mod tests {
             }],
         };
         let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, Some(&extra),
+            inputs, None, None, None, None, None, None, false, Some(&extra), None,
         );
         let known = req["meeting"]["participants"]["known"].as_array().unwrap();
         assert!(known[0].get("constraints").is_none());

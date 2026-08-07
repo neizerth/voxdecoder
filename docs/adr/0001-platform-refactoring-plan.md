@@ -1,6 +1,6 @@
 # VoxDecoder — Platform Refactoring Plan
 
-**Status:** proposed  
+**Status:** Superseded — realized via `vd-pipeline`'s Job/Capability/DAG execution model, not tracked as this ADR's own literal checklist  
 **Type:** ADR / RFC  
 **Date:** 2026-08-02
 

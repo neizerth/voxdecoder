@@ -1,6 +1,6 @@
 # ADR 0015 — HTTP `GET /jobs/{id}/artifacts`
 
-**Status:** Proposed — not implemented  
+**Status:** Implemented — `GET /jobs/{id}/artifacts` forwards to `artifact.list`, documented in OpenAPI  
 **Type:** ADR  
 **Date:** 2026-08-03
 

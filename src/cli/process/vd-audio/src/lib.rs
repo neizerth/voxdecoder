@@ -1,7 +1,9 @@
 //! vd-audio: unified local entrypoint (ADR 0018).
 
+pub mod alignment;
 pub mod cli;
 pub mod config;
+pub mod docs;
 pub mod error;
 pub mod input_decision;
 pub mod overwrite;
@@ -9,6 +11,8 @@ pub mod participants;
 pub mod progress;
 pub mod runtime;
 
+pub use alignment::{prompt_alignment_mode, AlignmentModeChoice};
+pub use docs::resolve_docs_path;
 pub use error::AudioError;
 pub use input_decision::{
     classify_and_confirm_inputs, collect_media_files, decide, prompt_for_decision, Decision,

@@ -14,6 +14,14 @@ Video **files** are fine: preprocess extracts the audio track with **ffmpeg** (`
 
 **Language:** This Skill is written in English. Reply to the user in their language (or the agent's configured conversation language). Do not switch user-facing messages to English just because this document is English.
 
+**Multi-file / meeting:** If the user has a shared mix + per-speaker tracks (or asks for a meeting transcript), use the **vd-meeting** skill / `process_meeting` — not this single-file flow. When track **durations differ**, present **Choices UX** (same as `vd-audio --meeting`):
+
+1. Yes — same start → `meeting.alignment.mode: end`
+2. No — different times → ask who started earlier → `start` or `end`
+3. **Determine automatically** (**default**) → mix-match participant head @0 vs @late-join
+
+Do not silently keep the planner default `longest`/`pad-start`. Details: **vd-meeting** → **Duration alignment**.
+
 ## Input recognition
 
 Accept any of these as the media source (exactly one):

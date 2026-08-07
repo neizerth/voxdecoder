@@ -1,0 +1,627 @@
+//! Mix-driven turn covering (ADR 0016 follow-up).
+//!
+//! When a room mix and clean participant tracks both exist, ASR windows often
+//! glue several dialogue exchanges into one `MeetingTurn` per speaker. The mix
+//! text (especially with `—` dialogue markers) carries the true reply order.
+//!
+//! Algorithm:
+//! 1. Atomize each mix turn (`—` / `–`, then `!`/`?` sentence cuts).
+//! 2. Per mix window, build word queues from overlapping participant turns.
+//! 3. Walk atoms in order; claim a prefix of the best-matching speaker queue
+//!    (participant wording stays source of truth).
+//! 4. Emit claimed sub-turns with times interpolated along the mix window.
+//! 5. Flush leftover queue words as trailing turns.
+
+use crate::meeting_artifact::MeetingTurn;
+
+/// Minimum normalized alphanumeric chars for a mix atom to be considered.
+const MIN_ATOM_CHARS: usize = 4;
+/// Minimum word-level claim score to accept a speaker for an atom.
+const MIN_CLAIM_SCORE: f64 = 0.45;
+/// Minimum words claimed from a queue for a non-trivial atom.
+const MIN_CLAIM_WORDS: usize = 1;
+
+/// Split participant turns using mix dialogue order. No-op when mix is empty
+/// or fewer than two participant speakers are present.
+pub fn split_turns_by_mix(
+    participants: &[MeetingTurn],
+    mix: &[MeetingTurn],
+) -> Vec<MeetingTurn> {
+    let speakers: std::collections::BTreeSet<&str> =
+        participants.iter().map(|t| t.speaker.as_str()).collect();
+    if mix.is_empty() || speakers.len() < 2 {
+        return participants.to_vec();
+    }
+
+    let mut out: Vec<MeetingTurn> = Vec::new();
+    let mut consumed: Vec<bool> = vec![false; participants.len()];
+
+    for mix_turn in mix {
+        let atoms = atomize_mix_text(&mix_turn.text);
+        if atoms.is_empty() {
+            continue;
+        }
+
+        let mut queues = build_window_queues(participants, mix_turn, &mut consumed);
+        if queues.len() < 2 {
+            // Need ≥2 speakers overlapping this window to interleave.
+            continue;
+        }
+
+        let mix_len = mix_turn.text.chars().count().max(1);
+        let mut search_from = 0usize;
+        for atom in &atoms {
+            let atom_pos = find_atom_char_pos(&mix_turn.text, atom, search_from);
+            search_from = atom_pos.saturating_add(atom.chars().count());
+            let (t0, t1) = interpolate_time(mix_turn, atom_pos, atom.chars().count(), mix_len);
+
+            let Some((qi, claim_words, score)) = best_claim(&queues, atom) else {
+                continue;
+            };
+            if score < MIN_CLAIM_SCORE || claim_words == 0 {
+                continue;
+            }
+
+            let text = queues[qi].take_words(claim_words);
+            if text.trim().is_empty() {
+                continue;
+            }
+            // Same phrase on another track (bleed / shared ASR) — consume it too
+            // so leftovers don't re-emit the echo (ADR 0016 / fix-overlap spirit).
+            let claimed = tokenize_words(&text);
+            for (qj, q) in queues.iter_mut().enumerate() {
+                if qj == qi || q.remaining().is_empty() {
+                    continue;
+                }
+                if let Some((n, score)) = claim_prefix(q.remaining(), &claimed) {
+                    if score >= MIN_CLAIM_SCORE {
+                        let _ = q.take_words(n);
+                    }
+                }
+            }
+            out.push(MeetingTurn {
+                speaker: queues[qi].speaker.clone(),
+                start_sec: t0,
+                end_sec: t1.max(t0),
+                text,
+            });
+        }
+
+        // Leftovers in this window — keep original speaker wording, late in window.
+        for q in &mut queues {
+            if let Some(turn) = q.flush_leftover(mix_turn) {
+                out.push(turn);
+            }
+        }
+    }
+
+    // Participant turns that never overlapped a mix window (or sole-speaker
+    // windows we skipped) stay as-is.
+    for (i, turn) in participants.iter().enumerate() {
+        if !consumed[i] {
+            out.push(turn.clone());
+        }
+    }
+
+    out
+}
+
+#[derive(Debug)]
+struct Word {
+    orig: String,
+    norm: String,
+}
+
+#[derive(Debug)]
+struct SpeakerQueue {
+    speaker: String,
+    words: Vec<Word>,
+    cursor: usize,
+}
+
+impl SpeakerQueue {
+    fn remaining(&self) -> &[Word] {
+        &self.words[self.cursor..]
+    }
+
+    fn take_words(&mut self, n: usize) -> String {
+        let end = (self.cursor + n).min(self.words.len());
+        let slice = &self.words[self.cursor..end];
+        self.cursor = end;
+        join_orig(slice)
+    }
+
+    fn flush_leftover(&mut self, mix_turn: &MeetingTurn) -> Option<MeetingTurn> {
+        if self.cursor >= self.words.len() {
+            return None;
+        }
+        let text = join_orig(self.remaining());
+        self.cursor = self.words.len();
+        if text.trim().is_empty() {
+            return None;
+        }
+        // Park leftovers at the end of the mix window so claimed atoms sort first.
+        let t1 = mix_turn.end_sec;
+        let t0 = (mix_turn.end_sec - 0.01).max(mix_turn.start_sec);
+        Some(MeetingTurn {
+            speaker: self.speaker.clone(),
+            start_sec: t0,
+            end_sec: t1,
+            text,
+        })
+    }
+}
+
+fn build_window_queues(
+    participants: &[MeetingTurn],
+    mix_turn: &MeetingTurn,
+    consumed: &mut [bool],
+) -> Vec<SpeakerQueue> {
+    // One queue per speaker: concatenate all overlapping turns in time order.
+    let mut by_speaker: std::collections::BTreeMap<String, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (i, t) in participants.iter().enumerate() {
+        if !time_overlap(t, mix_turn) {
+            continue;
+        }
+        consumed[i] = true;
+        by_speaker.entry(t.speaker.clone()).or_default().push(i);
+    }
+
+    let mut queues = Vec::new();
+    for (speaker, idxs) in by_speaker {
+        let mut words = Vec::new();
+        for &i in &idxs {
+            let t = &participants[i];
+            words.extend(tokenize_words(&t.text));
+        }
+        if words.is_empty() {
+            continue;
+        }
+        queues.push(SpeakerQueue {
+            speaker,
+            words,
+            cursor: 0,
+        });
+    }
+    queues
+}
+
+fn time_overlap(a: &MeetingTurn, b: &MeetingTurn) -> bool {
+    a.start_sec < b.end_sec && b.start_sec < a.end_sec
+}
+
+fn best_claim(queues: &[SpeakerQueue], atom: &str) -> Option<(usize, usize, f64)> {
+    let atom_words = tokenize_words(atom);
+    if atom_words.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, usize, f64)> = None;
+    for (qi, q) in queues.iter().enumerate() {
+        let rem = q.remaining();
+        if rem.is_empty() {
+            continue;
+        }
+        if let Some((n, score)) = claim_prefix(rem, &atom_words) {
+            // Prefer speakers whose claim covers more of *their* remaining head —
+            // short replies beat a long monologue that merely shares a prefix.
+            let precision = n as f64 / rem.len().max(1) as f64;
+            let combined = score + 0.2 * precision;
+            let better = match best {
+                None => true,
+                Some((_, bn, bs)) => {
+                    combined > bs + 0.02 || ((combined - bs).abs() <= 0.02 && n < bn)
+                }
+            };
+            if better {
+                best = Some((qi, n, combined));
+            }
+        }
+    }
+    best
+}
+
+/// Match atom against the head of `queue`. Returns (words_to_consume, score).
+///
+/// Allows the queue to start a few words before the atom match (skipped words
+/// stay unconsumed — caller only takes the matched span from cursor via a
+/// secondary path). For v1 we only consume a **prefix** of the queue: we find
+/// the longest prefix of `queue` that aligns as an ordered coverage of `atom`
+/// (or vice versa).
+fn claim_prefix(queue: &[Word], atom: &[Word]) -> Option<(usize, f64)> {
+    if queue.is_empty() || atom.is_empty() {
+        return None;
+    }
+
+    // Try skipping up to 2 leading queue words (e.g. mix drops "Ну").
+    let mut best: Option<(usize, f64, usize)> = None; // (consume_through, score, skip)
+    for skip in 0..=2.min(queue.len().saturating_sub(1)) {
+        let q = &queue[skip..];
+        let (matched, score) = ordered_coverage(q, atom);
+        if matched < MIN_CLAIM_WORDS {
+            continue;
+        }
+        // Must consume the skip+matched prefix from queue head only when skip==0.
+        // When skip>0, only accept if skipped words are short fillers OR we
+        // require skip==0 for take_words simplicity.
+        if skip > 0 {
+            // Reject skip path for v1 take_words (prefix-only). Re-score with
+            // atom matching queue including forcing start at 0 via fuzzy head.
+            continue;
+        }
+        let consume = matched;
+        let better = match best {
+            None => true,
+            Some((_, s, _)) => score > s,
+        };
+        if better {
+            best = Some((consume, score, skip));
+        }
+    }
+
+    // If head doesn't match, try: drop leading queue fillers ("ну","так","а") once.
+    if best.as_ref().map(|(_, s, _)| *s < MIN_CLAIM_SCORE).unwrap_or(true)
+        && queue.len() > 1
+        && is_filler(&queue[0].norm)
+    {
+        let q = &queue[1..];
+        let (matched, score) = ordered_coverage(q, atom);
+        if matched >= MIN_CLAIM_WORDS && score >= MIN_CLAIM_SCORE {
+            // Consume filler + matched.
+            return Some((matched + 1, score));
+        }
+    }
+
+    best.map(|(n, s, _)| (n, s)).filter(|(_, s)| *s >= MIN_CLAIM_SCORE)
+}
+
+fn is_filler(norm: &str) -> bool {
+    matches!(
+        norm,
+        "ну" | "так" | "а" | "и" | "э" | "эм" | "хм" | "ух" | "ага" | "угу" | "мм" | "hmm"
+    )
+}
+
+/// How many leading `queue` words are covered by walking `atom` in order.
+/// Caps consumption so a long monologue cannot swallow a short mix atom that
+/// another speaker owns more tightly.
+fn ordered_coverage(queue: &[Word], atom: &[Word]) -> (usize, f64) {
+    let mut qi = 0usize;
+    let mut matched_in_atom = 0usize;
+    for aw in atom {
+        if qi >= queue.len() {
+            break;
+        }
+        // Track stutter after a match: "Что? Что мы…" vs mix "Что мы…"
+        if qi > 0
+            && qi < queue.len()
+            && words_close(&queue[qi].norm, &queue[qi - 1].norm)
+            && !words_close(&queue[qi].norm, &aw.norm)
+        {
+            qi += 1;
+        }
+        if qi < queue.len() && words_close(&queue[qi].norm, &aw.norm) {
+            qi += 1;
+            matched_in_atom += 1;
+        }
+    }
+    if matched_in_atom == 0 {
+        if words_close(&queue[0].norm, &atom[0].norm) {
+            let score = if atom.len() == 1 || queue.len() == 1 {
+                0.85
+            } else {
+                0.55
+            };
+            return (1, score);
+        }
+        return (0, 0.0);
+    }
+    let cap = atom.len() + 2; // +2 allows one stutter skip
+    if qi > cap {
+        qi = cap;
+        matched_in_atom = matched_in_atom.min(cap);
+    }
+    let atom_cov = matched_in_atom as f64 / atom.len() as f64;
+    let tightness = qi as f64 / queue.len().max(1) as f64;
+    let score = 0.55 * atom_cov + 0.25 * (qi as f64 / qi.max(atom.len()) as f64) + 0.20 * tightness;
+    (qi, score)
+}
+
+fn words_close(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    // Prefix / short ASR drift (увиделись vs увиделись).
+    if a.len() >= 4 && b.len() >= 4 && (a.starts_with(b) || b.starts_with(a)) {
+        return true;
+    }
+    vd_text::similarity::similarity_ratio(a, b) >= 0.8
+}
+
+fn atomize_mix_text(text: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    // Split on em-dash / en-dash dialogue markers.
+    let dash_split = split_keeping_delim(text, &['—', '–']);
+    for part in dash_split {
+        for sentence in split_sentence_cuts(&part) {
+            let t = sentence.trim();
+            if normalize_len(t) >= MIN_ATOM_CHARS {
+                parts.push(t.to_string());
+            }
+        }
+    }
+    parts
+}
+
+fn split_keeping_delim(text: &str, delims: &[char]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        if delims.contains(&ch) {
+            if !cur.trim().is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            cur.push(ch);
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Cut after `!` / `?` when more dialogue follows (keeps the punct on the left).
+fn split_sentence_cuts(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        cur.push(ch);
+        if matches!(ch, '!' | '?') {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len() && normalize_len(&cur) >= MIN_ATOM_CHARS {
+                out.push(cur.trim().to_string());
+                cur.clear();
+                // Advance to the next non-whitespace char (loop will push it).
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    let tail = cur.trim();
+    if !tail.is_empty() {
+        out.push(tail.to_string());
+    }
+    if out.is_empty() {
+        vec![text.to_string()]
+    } else {
+        out
+    }
+}
+
+fn find_atom_char_pos(hay: &str, atom: &str, from: usize) -> usize {
+    let hay_chars: Vec<char> = hay.chars().collect();
+    let atom_trim = atom.trim();
+    if atom_trim.is_empty() || from >= hay_chars.len() {
+        return from.min(hay_chars.len());
+    }
+    // Prefer search from `from` using normalized sliding — fall back to plain find.
+    let hay_from: String = hay_chars[from..].iter().collect();
+    if let Some(rel) = hay_from.find(atom_trim) {
+        return from + hay_from[..rel].chars().count();
+    }
+    // Loose: first few words of atom.
+    let tip: String = tokenize_words(atom_trim)
+        .into_iter()
+        .take(3)
+        .map(|w| w.orig)
+        .collect::<Vec<_>>()
+        .join(" ");
+    if tip.len() >= 3 {
+        if let Some(rel) = hay_from.find(&tip) {
+            return from + hay_from[..rel].chars().count();
+        }
+    }
+    from
+}
+
+fn interpolate_time(
+    mix: &MeetingTurn,
+    char_pos: usize,
+    atom_len: usize,
+    mix_len: usize,
+) -> (f64, f64) {
+    let span = (mix.end_sec - mix.start_sec).max(0.0);
+    let p0 = (char_pos as f64) / (mix_len as f64);
+    let p1 = ((char_pos + atom_len).min(mix_len) as f64) / (mix_len as f64);
+    let t0 = mix.start_sec + span * p0;
+    let t1 = mix.start_sec + span * p1.max(p0);
+    // Ensure a tiny positive duration for stable sorting.
+    if t1 <= t0 {
+        (t0, t0 + 0.05)
+    } else {
+        (t0, t1)
+    }
+}
+
+fn tokenize_words(text: &str) -> Vec<Word> {
+    let mut out = Vec::new();
+    let mut cur_orig = String::new();
+    let mut cur_norm = String::new();
+    let flush = |orig: &mut String, norm: &mut String, out: &mut Vec<Word>| {
+        if norm.is_empty() {
+            orig.clear();
+            return;
+        }
+        out.push(Word {
+            orig: orig.trim().to_string(),
+            norm: std::mem::take(norm),
+        });
+        orig.clear();
+    };
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            cur_orig.push(ch);
+            cur_norm.extend(ch.to_lowercase());
+        } else if ch.is_whitespace() {
+            flush(&mut cur_orig, &mut cur_norm, &mut out);
+        } else {
+            // Punctuation sticks to current word's orig, ignored in norm.
+            if !cur_norm.is_empty() {
+                cur_orig.push(ch);
+            }
+        }
+    }
+    flush(&mut cur_orig, &mut cur_norm, &mut out);
+    out
+}
+
+fn join_orig(words: &[Word]) -> String {
+    let mut s = String::new();
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 {
+            s.push(' ');
+        }
+        s.push_str(&w.orig);
+    }
+    s
+}
+
+fn normalize_len(text: &str) -> usize {
+    text.chars().filter(|c| c.is_alphanumeric()).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(speaker: &str, start: f64, end: f64, text: &str) -> MeetingTurn {
+        MeetingTurn {
+            speaker: speaker.into(),
+            start_sec: start,
+            end_sec: end,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn atomize_splits_emdash_and_exclaim() {
+        let atoms = atomize_mix_text(
+            "— Очень-очень хорошо! Спасибо!— Что, спасибо? Ты знаешь о чём я?",
+        );
+        assert!(
+            atoms.iter().any(|a| a.contains("Спасибо")),
+            "expected Спасибо atom, got {atoms:?}"
+        );
+        assert!(
+            atoms.iter().any(|a| a.contains("Что, спасибо") || a.contains("знаешь")),
+            "expected Nikolai question atom, got {atoms:?}"
+        );
+    }
+
+    #[test]
+    fn covering_puts_vlad_spasibo_before_nik_question() {
+        let mix = vec![turn(
+            "room",
+            20.0,
+            40.0,
+            "— Очень-очень хорошо! Спасибо!— Что, спасибо? Ты знаешь о чём я? — это,то мы увиделись. — Что мы увиделись? Отличная версия, да, и это тоже хорошо. Так, хмм угу. Сейчас мне надо твой",
+        )];
+        let participants = vec![
+            turn("Владимир", 20.0, 40.0, "Спасибо. Что? Что мы увиделись"),
+            turn(
+                "Николай",
+                20.0,
+                40.0,
+                "Ну что, спасибо? Ты знаешь, о чём я? Что мы увиделись? Отличная версия, да, и это тоже хорошо. Так, хмм угу. Сейчас мне надо твой плантчётик.",
+            ),
+        ];
+        let out = split_turns_by_mix(&participants, &mix);
+        let speakers: Vec<&str> = out.iter().map(|t| t.speaker.as_str()).collect();
+        let texts: Vec<&str> = out.iter().map(|t| t.text.as_str()).collect();
+
+        // First claimed Vladimir turn should be a short thanks, before Nikolai's question.
+        let vlad_idx = out
+            .iter()
+            .position(|t| t.speaker == "Владимир" && t.text.to_lowercase().contains("спасибо"))
+            .expect("vlad spasibo");
+        let nik_idx = out
+            .iter()
+            .position(|t| {
+                t.speaker == "Николай"
+                    && (t.text.contains("знаешь") || t.text.contains("спасибо"))
+            })
+            .expect("nik question");
+        assert!(
+            vlad_idx < nik_idx,
+            "Владимир thanks before Николай question; speakers={speakers:?} texts={texts:?}"
+        );
+        // Vladimir's first thanks should be short (not the whole glued blob).
+        assert!(
+            out[vlad_idx].text.chars().count() < 40,
+            "expected short thanks, got {:?}",
+            out[vlad_idx].text
+        );
+        // Echo / clarification should land mid-window, not only as a flush tail.
+        let vlad_echo = out.iter().position(|t| {
+            t.speaker == "Владимир" && t.text.to_lowercase().contains("увиделись")
+        });
+        let nik_version = out.iter().position(|t| {
+            t.speaker == "Николай" && t.text.to_lowercase().contains("отличная")
+        });
+        if let (Some(ve), Some(nv)) = (vlad_echo, nik_version) {
+            assert!(
+                ve < nv,
+                "vlad echo before nik 'отличная'; speakers={speakers:?} texts={texts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn covering_dedupes_echo_from_other_queue() {
+        let mix = vec![turn(
+            "room",
+            20.0,
+            40.0,
+            "Спасибо!— Что, спасибо? Ты знаешь о чём я? — Что мы увиделись? Отличная версия, да, и это тоже хорошо.",
+        )];
+        let participants = vec![
+            turn("Владимир", 20.0, 40.0, "Спасибо. Что? Что мы увиделись"),
+            turn(
+                "Николай",
+                20.0,
+                40.0,
+                "Ну что, спасибо? Ты знаешь, о чём я? Что мы увиделись? Отличная версия, да, и это тоже хорошо.",
+            ),
+        ];
+        let out = split_turns_by_mix(&participants, &mix);
+        let nik_leftover = out.iter().filter(|t| t.speaker == "Николай");
+        for t in nik_leftover {
+            // After vlad claims «увиделись», nik must not still lead with it.
+            assert!(
+                !t.text.to_lowercase().trim_start().starts_with("что мы увиделись"),
+                "nik leftover still echoes vlad claim: {:?}",
+                t.text
+            );
+        }
+    }
+
+    #[test]
+    fn noop_without_mix_or_single_speaker() {
+        let parts = vec![turn("A", 0.0, 10.0, "hello")];
+        let mix = vec![turn("room", 0.0, 10.0, "hello there")];
+        assert_eq!(split_turns_by_mix(&parts, &mix), parts);
+        assert_eq!(split_turns_by_mix(&parts, &[]), parts);
+    }
+}

@@ -231,32 +231,29 @@ pub fn classify_and_confirm_inputs<R: BufRead, W: Write>(
         let mut gender_guessed = item.gender_guessed;
 
         loop {
-            writeln!(output, "\n{}:", path_display).ok();
-            match role {
-                vd_classify::Role::Room => {
-                    writeln!(output, "  Role: {:?}, Name: {}", role, name).ok();
-                }
-                vd_classify::Role::Participant => {
-                    writeln!(
-                        output,
-                        "  Role: {:?}, Name: {}, Gender: {}",
-                        role,
-                        name,
-                        format_gender(gender, gender_guessed)
-                    )
-                    .ok();
-                }
-            }
-            write!(output, "  Accept? (Y/e/d): ").ok();
-            let _ = output.flush();
+            let summary = match role {
+                vd_classify::Role::Room => format!("Role: {:?}, Name: {}", role, name),
+                vd_classify::Role::Participant => format!(
+                    "Role: {:?}, Name: {}, Gender: {}",
+                    role,
+                    name,
+                    format_gender(gender, gender_guessed)
+                ),
+            };
+            let prompt = format!("{}:\n  {}", path_display, summary);
+            let options = ["Accept", "Edit", "Drop"];
 
-            let mut line = String::new();
-            if input.read_line(&mut line).is_err() {
-                return Err("read stdin failed".into());
-            }
+            let choice = match vd_cli::choose(&prompt, &options, Some(0), input, output) {
+                Ok(i) => i,
+                // Never treat a closed/aborted stream as consent — drop rather than accept.
+                Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => 2,
+                Err(vd_cli::ChooseError::Invalid(s)) => {
+                    return Err(format!("invalid choice: {s}"))
+                }
+            };
 
-            match line.trim() {
-                "y" | "" => {
+            match choice {
+                0 => {
                     let input_obj = match role {
                         vd_classify::Role::Room => {
                             json!({
@@ -275,11 +272,7 @@ pub fn classify_and_confirm_inputs<R: BufRead, W: Write>(
                     inputs.push(input_obj);
                     break;
                 }
-                "d" => {
-                    writeln!(output, "  Dropped.").ok();
-                    break;
-                }
-                "e" => {
+                1 => {
                     writeln!(
                         output,
                         "  Edit format: role=room|participant,name=...,gender=male|female|?"
@@ -300,7 +293,8 @@ pub fn classify_and_confirm_inputs<R: BufRead, W: Write>(
                     // Loop back and re-show the (possibly edited) summary for confirmation.
                 }
                 _ => {
-                    writeln!(output, "  Invalid choice (y/e/d)").ok();
+                    writeln!(output, "  Dropped.").ok();
+                    break;
                 }
             }
         }
@@ -443,7 +437,7 @@ mod tests {
     #[test]
     fn classify_and_confirm_accept_all() {
         let paths = vec![PathBuf::from("mix.wav"), PathBuf::from("alice.wav")];
-        let mut input = Cursor::new(b"y\ny\n".to_vec());
+        let mut input = Cursor::new(b"1\n1\n".to_vec());
         let mut output = Vec::new();
         let result = classify_and_confirm_inputs(&paths, &mut input, &mut output).unwrap();
         assert!(result.is_array());
@@ -453,7 +447,7 @@ mod tests {
     #[test]
     fn classify_and_confirm_drop_one() {
         let paths = vec![PathBuf::from("mix.wav"), PathBuf::from("alice.wav")];
-        let mut input = Cursor::new(b"d\ny\n".to_vec());
+        let mut input = Cursor::new(b"3\n1\n".to_vec());
         let mut output = Vec::new();
         let result = classify_and_confirm_inputs(&paths, &mut input, &mut output).unwrap();
         assert_eq!(result.as_array().unwrap().len(), 1);
@@ -462,7 +456,7 @@ mod tests {
     #[test]
     fn classify_and_confirm_all_dropped_fails() {
         let paths = vec![PathBuf::from("mix.wav")];
-        let mut input = Cursor::new(b"d\n".to_vec());
+        let mut input = Cursor::new(b"3\n".to_vec());
         let mut output = Vec::new();
         let result = classify_and_confirm_inputs(&paths, &mut input, &mut output);
         assert!(result.is_err());
@@ -474,7 +468,7 @@ mod tests {
         // "Ксения" isn't in infer_gender's explicit list — suffix heuristic guesses it,
         // and the prompt must tell the user it's a guess, not a confident match.
         let paths = vec![PathBuf::from("Ксения.wav")];
-        let mut input = Cursor::new(b"y\n".to_vec());
+        let mut input = Cursor::new(b"1\n".to_vec());
         let mut output = Vec::new();
         classify_and_confirm_inputs(&paths, &mut input, &mut output).unwrap();
         let printed = String::from_utf8(output).unwrap();
@@ -484,7 +478,7 @@ mod tests {
     #[test]
     fn classify_and_confirm_room_has_no_gender_line() {
         let paths = vec![PathBuf::from("Merged.wav")];
-        let mut input = Cursor::new(b"y\n".to_vec());
+        let mut input = Cursor::new(b"1\n".to_vec());
         let mut output = Vec::new();
         classify_and_confirm_inputs(&paths, &mut input, &mut output).unwrap();
         let printed = String::from_utf8(output).unwrap();
@@ -495,7 +489,7 @@ mod tests {
     #[test]
     fn classify_and_confirm_confident_gender_has_no_guess_note() {
         let paths = vec![PathBuf::from("Владимир.wav")];
-        let mut input = Cursor::new(b"y\n".to_vec());
+        let mut input = Cursor::new(b"1\n".to_vec());
         let mut output = Vec::new();
         classify_and_confirm_inputs(&paths, &mut input, &mut output).unwrap();
         let printed = String::from_utf8(output).unwrap();
@@ -505,7 +499,7 @@ mod tests {
     #[test]
     fn classify_and_confirm_gender_display_has_no_some_wrapper() {
         let paths = vec![PathBuf::from("Владимир.wav")];
-        let mut input = Cursor::new(b"y\n".to_vec());
+        let mut input = Cursor::new(b"1\n".to_vec());
         let mut output = Vec::new();
         classify_and_confirm_inputs(&paths, &mut input, &mut output).unwrap();
         let printed = String::from_utf8(output).unwrap();
@@ -516,7 +510,7 @@ mod tests {
     #[test]
     fn classify_and_confirm_unknown_gender_shows_unknown_not_none() {
         let paths = vec![PathBuf::from("Alex.wav")];
-        let mut input = Cursor::new(b"y\n".to_vec());
+        let mut input = Cursor::new(b"1\n".to_vec());
         let mut output = Vec::new();
         classify_and_confirm_inputs(&paths, &mut input, &mut output).unwrap();
         let printed = String::from_utf8(output).unwrap();
@@ -528,7 +522,7 @@ mod tests {
         // "Николай" already resolves confidently, so edit here overrides name/role/gender —
         // exercises the previously-unimplemented "e" path end to end.
         let paths = vec![PathBuf::from("Николай.wav")];
-        let mut input = Cursor::new(b"e\nname=Kolya,gender=male\ny\n".to_vec());
+        let mut input = Cursor::new(b"2\nname=Kolya,gender=male\n1\n".to_vec());
         let mut output = Vec::new();
         let result = classify_and_confirm_inputs(&paths, &mut input, &mut output).unwrap();
         let arr = result.as_array().unwrap();
@@ -539,7 +533,7 @@ mod tests {
     #[test]
     fn classify_and_confirm_edit_role_to_room_drops_participant_field() {
         let paths = vec![PathBuf::from("alice.wav")];
-        let mut input = Cursor::new(b"e\nrole=room\ny\n".to_vec());
+        let mut input = Cursor::new(b"2\nrole=room\n1\n".to_vec());
         let mut output = Vec::new();
         let result = classify_and_confirm_inputs(&paths, &mut input, &mut output).unwrap();
         let arr = result.as_array().unwrap();
@@ -550,7 +544,7 @@ mod tests {
     #[test]
     fn classify_and_confirm_edit_invalid_field_reprompts() {
         let paths = vec![PathBuf::from("alice.wav")];
-        let mut input = Cursor::new(b"e\nbogus=value\ny\n".to_vec());
+        let mut input = Cursor::new(b"2\nbogus=value\n1\n".to_vec());
         let mut output = Vec::new();
         let result = classify_and_confirm_inputs(&paths, &mut input, &mut output).unwrap();
         assert_eq!(result.as_array().unwrap().len(), 1);
@@ -562,12 +556,12 @@ mod tests {
     fn classify_and_confirm_edit_gender_clears_guessed_flag() {
         // "Ксения" is a guessed gender; explicitly editing it should stop showing the note.
         let paths = vec![PathBuf::from("Ксения.wav")];
-        let mut input = Cursor::new(b"e\ngender=female\ny\n".to_vec());
+        let mut input = Cursor::new(b"2\ngender=female\n1\n".to_vec());
         let mut output = Vec::new();
         classify_and_confirm_inputs(&paths, &mut input, &mut output).unwrap();
         let printed = String::from_utf8(output).unwrap();
         // First render (before edit) shows the guess note; the second (post-edit) must not.
-        let renders: Vec<&str> = printed.split("Accept?").collect();
+        let renders: Vec<&str> = printed.split("Choice (").collect();
         assert!(renders[0].contains("guessed"), "{}", printed);
         assert!(!renders[1].contains("guessed"), "{}", printed);
     }

@@ -183,3 +183,47 @@ fn light_does_not_collapse_non_echo_word_repeats() {
     let input = "Это баг. Баг.";
     assert_eq!(fix(input, Language::Ru, Mode::Light), input);
 }
+
+#[test]
+fn light_collapses_stutter() {
+    assert_eq!(fix("я-я думаю", Language::Ru, Mode::Light), "я думаю");
+    assert_eq!(fix("н-н-ну ладно", Language::Ru, Mode::Light), "ну ладно");
+    assert_eq!(fix("и-и-и вот", Language::Ru, Mode::Light), "и вот");
+}
+
+#[test]
+fn light_does_not_collapse_real_hyphenated_word() {
+    let input = "по-настоящему круто";
+    assert_eq!(fix(input, Language::Ru, Mode::Light), input);
+}
+
+#[test]
+fn light_removes_certain_orphan_letter() {
+    let out = fix("э... думаю надо", Language::Ru, Mode::Light);
+    assert!(!out.contains('э'), "got: {out}");
+    assert!(out.contains("думаю надо"), "got: {out}");
+}
+
+#[test]
+fn orphan_letter_removal_never_touches_real_standalone_words() {
+    // ADR 0014's own worked example — "я" (pronoun) must survive even
+    // flanked by pause punctuation, at every mode.
+    for mode in [Mode::Light, Mode::Normal, Mode::Aggressive] {
+        let out = fix("я... э... думаю", Language::Ru, mode);
+        assert!(out.starts_with('я'), "mode={mode:?} got: {out}");
+        assert!(out.contains("думаю"), "mode={mode:?} got: {out}");
+        assert!(!out.contains('э'), "mode={mode:?} got: {out}");
+    }
+
+    // Standalone "а" / "у" (conjunction / preposition) must never be
+    // dropped just for being a single-character token.
+    assert_eq!(fix("а у тебя как?", Language::Ru, Mode::Normal), "а у тебя как?");
+}
+
+#[test]
+fn normal_mode_removes_likely_confidence_orphan_letter_light_does_not() {
+    let light = fix("е... ладно", Language::Ru, Mode::Light);
+    let normal = fix("е... ладно", Language::Ru, Mode::Normal);
+    assert!(light.contains('е'), "light should keep Likely-confidence orphan: {light}");
+    assert!(!normal.contains('е'), "normal should drop Likely-confidence orphan: {normal}");
+}

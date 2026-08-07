@@ -7,6 +7,7 @@ pub mod exec;
 pub mod interactive;
 pub mod job;
 pub mod meeting_artifact;
+pub mod meeting_split;
 pub mod paths;
 pub mod report;
 pub mod status;

@@ -1,11 +1,18 @@
-//! Stage 4 — dictionary-assisted merge/split (ADR 0010): `этотоже` → `это
-//! тоже` (split), `дата сет` → `датасет` (merge).
+//! Stage 4 — dictionary-assisted merge/split (ADR 0010/0020): `этотоже` →
+//! `это тоже` (split), `дата сет` → `датасет` (merge), `отличноно` →
+//! `отлично` (duplicated-trailing-fragment split, ADR 0020 Tier 0 #3).
 //!
-//! Curated static tables only, `Certain` confidence — the same trust level
-//! as the legacy lexicon backend's hardcoded substitutions. Fuzzy /
-//! context-driven correction stays in Stage 6 (dictionary). Full builtin →
-//! pack → project → user dictionary layering lands with Stage 6 in a later
-//! PR; these tables are placeholders for that same mechanism.
+//! Split has two paths, both `Certain` confidence: the curated static table
+//! (exact known ASR artifacts) checked first, then a general fallback —
+//! [`crate::asr::ru_dictionary::dedupe_trailing_repeat`] — that strips a
+//! duplicated trailing fragment and accepts the result only if the bundled
+//! Russian dictionary confirms it's a real word. This generalizes what used
+//! to be single hardcoded entries into a rule that catches the same *shape*
+//! of ASR artifact generically. Merge stays static-table-only for now — a
+//! general "is this concatenation a real word" check is far less reliable
+//! for compounds/loanwords than a "is this de-duplication a real word"
+//! check is for the split direction (see ADR 0020's own note on this).
+//! Fuzzy / context-driven correction stays in Stage 6 (dictionary).
 
 use super::token::tokenize;
 use super::RuleStage;
@@ -51,6 +58,17 @@ fn apply_split(input: &str) -> (String, Vec<RuleHit>) {
                 hits.push(hit(
                     RuleCategory::Split,
                     "merge_split:split",
+                    tok.text.to_string(),
+                    restored.clone(),
+                ));
+                out.push_str(&restored);
+                continue;
+            }
+            if let Some(candidate) = crate::asr::ru_dictionary::dedupe_trailing_repeat(&lower) {
+                let restored = restore_leading_case(tok.text, &candidate);
+                hits.push(hit(
+                    RuleCategory::Split,
+                    "merge_split:dedupe",
                     tok.text.to_string(),
                     restored.clone(),
                 ));

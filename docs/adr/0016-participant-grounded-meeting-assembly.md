@@ -1,6 +1,6 @@
 # ADR 0016 — Participant-Grounded Meeting Assembly
 
-**Status:** Partially implemented — planner room purposes (no meeting `trim-silence`), fix-overlap gate, mix subtract + residual attribution (never label `room`), timeline load bridge, stub overlaps; prefer-active speaker in detect; markdown sidecar regenerated after fix-overlap; word/term packs landing with ADR 0014  
+**Status:** Implemented — all 10 success criteria verified in code (planner room purposes, mix subtract, never-`room`-label, failed-track attribution, TimeMap double-remap guard, no `trim-silence`, markdown speaker-change headers, fix-overlap gate on ≥2 text branches, markdown resync, `overlaps[]`) — the last one (`overlaps[]` from real backends, not just `stub`) closed by deriving overlap regions directly from segment intersections (`vd-diarize/src/overlaps.rs`), backend-agnostic, no new model  
 **Type:** ADR  
 **Date:** 2026-08-03
 

@@ -90,7 +90,7 @@ Exit code: 1 on error, 0 on success.
 
 ## Architecture
 
-**Single long-lived process** (spawned once, reused across calls) — model-load cost amortized.
+**Single-process spawn per call** (matches other `vd-*` children today). Model-load cost is paid each spawn; a long-lived NDJSON worker remains a performance follow-up (ADR 0013).
 
 **Modules:**
 - `tokenizer.py` — Natasha-based tokenization
@@ -100,14 +100,13 @@ Exit code: 1 on error, 0 on success.
 
 ## Integration with vd-text (Rust)
 
-vd-text provides a Rust wrapper (`linguistics` module) that:
-1. Spawns vd-text-py once (lazy init)
-2. Writes input file
-3. Invokes vd-text-py with `-i` / `-o` / `-op`
-4. Reads JSON output, deserializes to Rust types
-5. Reuses process for subsequent operations
+vd-text [`linguistics`](../../crates/vd-text/src/linguistics.rs) wrappers:
+1. Write input temp file
+2. Invoke `vd-text-py -i … -o … -op …`
+3. Read JSON output into Rust types
+4. Return `SidecarUnavailable` if binary/packages missing
 
-Fallback: If spawn fails or output is malformed, features skip gracefully without crashing.
+Fallback: callers skip the enhancement — never crash the default local path.
 
 ## Testing
 

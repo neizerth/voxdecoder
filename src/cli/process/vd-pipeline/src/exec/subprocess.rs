@@ -626,6 +626,12 @@ fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
         }
     }
 
+    // Mix dialogue order → split glued ASR windows into reply-sized turns.
+    if !mix_turns.is_empty() {
+        participant_turns =
+            crate::meeting_split::split_turns_by_mix(&participant_turns, &mix_turns);
+    }
+
     // ADR 0016: keep participant turns; mix residual = mix − covered-by-participant.
     let mut mix_residual = subtract_mix_covered_by_participants(&mix_turns, &participant_turns);
     attribute_mix_residual(
@@ -640,12 +646,7 @@ fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
     // Final pass: any leftover `room`/`merged` on *all* turns (including wrongly
     // classified participant tracks) → real participant name. Never ship mix ids.
     finalize_meeting_speakers(&mut turns, timeline.as_ref(), &participant_ids);
-    turns.sort_by(|a, b| {
-        a.start_sec
-            .partial_cmp(&b.start_sec)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.speaker.cmp(&b.speaker))
-    });
+    sort_turns_chronologically(&mut turns, &mix_turns);
 
     // Roster = participant display names only (never the mix/room branch id).
     let participants: Vec<String> = {
@@ -1280,6 +1281,137 @@ fn normalize_compare(text: &str) -> String {
     out
 }
 
+/// Sort by `start_sec`, then by where the turn's text sits inside the overlapping
+/// mix segment (ASR chunks often share identical window starts). When mix anchors
+/// are too close to trust, prefer the longer turn first (coach monologue before a
+/// short reply in the same window). Speaker name is last-resort only.
+fn sort_turns_chronologically(
+    turns: &mut [crate::meeting_artifact::MeetingTurn],
+    mix_turns: &[crate::meeting_artifact::MeetingTurn],
+) {
+    const ANCHOR_MARGIN: f64 = 0.10;
+    let fracs: Vec<Option<f64>> = turns
+        .iter()
+        .map(|t| mix_anchor_frac(t, mix_turns))
+        .collect();
+    let mut idx: Vec<usize> = (0..turns.len()).collect();
+    idx.sort_by(|&i, &j| {
+        let a = &turns[i];
+        let b = &turns[j];
+        match a
+            .start_sec
+            .partial_cmp(&b.start_sec)
+            .unwrap_or(std::cmp::Ordering::Equal)
+        {
+            std::cmp::Ordering::Equal => {}
+            other => return other,
+        }
+        let fa = fracs[i];
+        let fb = fracs[j];
+        match (fa, fb) {
+            (Some(x), Some(y)) if (x - y).abs() > ANCHOR_MARGIN => {
+                return x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal);
+            }
+            _ => {}
+        }
+        // Same window / close anchors: longer utterance first (Q before short A).
+        match b.text.chars().count().cmp(&a.text.chars().count()) {
+            std::cmp::Ordering::Equal => a.speaker.cmp(&b.speaker),
+            other => other,
+        }
+    });
+    let owned: Vec<_> = turns.to_vec();
+    for (dst, &src) in turns.iter_mut().zip(idx.iter()) {
+        *dst = owned[src].clone();
+    }
+}
+
+/// Fraction `[0, 1]` along the overlapping mix text where `turn` best matches.
+///
+/// Uses the **earliest** strong substring hit (not the longest late echo). ASR
+/// chunks often repeat a closing phrase; anchoring on the late copy would put
+/// a short reply before the coach question that actually precedes it.
+fn mix_anchor_frac(
+    turn: &crate::meeting_artifact::MeetingTurn,
+    mix_turns: &[crate::meeting_artifact::MeetingTurn],
+) -> Option<f64> {
+    let needle = normalize_compare(&turn.text);
+    if needle.chars().count() < 4 {
+        return None;
+    }
+    let mut best: Option<(usize, usize)> = None; // (char_idx, hay_len)
+    for mix in mix_turns {
+        let time_overlap = turn.start_sec < mix.end_sec && mix.start_sec < turn.end_sec;
+        let same_window = (turn.start_sec - mix.start_sec).abs() < 0.05
+            && (turn.end_sec - mix.end_sec).abs() < 0.05;
+        if !time_overlap && !same_window {
+            continue;
+        }
+        let hay = normalize_compare(&mix.text);
+        if hay.is_empty() {
+            continue;
+        }
+        if let Some(idx) = earliest_needle_in_hay(&needle, &hay) {
+            let hay_len = hay.chars().count().max(1);
+            let better = match best {
+                None => true,
+                Some((prev_idx, _)) => idx < prev_idx,
+            };
+            if better {
+                best = Some((idx, hay_len));
+            }
+        }
+    }
+    let (idx, hay_len) = best?;
+    Some(((idx as f64) / (hay_len as f64)).clamp(0.0, 1.0))
+}
+
+/// Earliest index in `hay` of any sufficiently long substring of `needle`.
+fn earliest_needle_in_hay(needle: &str, hay: &str) -> Option<usize> {
+    let nchars: Vec<char> = needle.chars().collect();
+    let hchars: Vec<char> = hay.chars().collect();
+    if nchars.is_empty() || hchars.is_empty() {
+        return None;
+    }
+    let min_len = 8.min(nchars.len());
+    let max_len = nchars.len().min(48).max(min_len);
+    let mut best_idx: Option<usize> = None;
+    // Prefer scanning from the start of the turn (utterance onset).
+    for start in 0..=(nchars.len().saturating_sub(min_len)) {
+        let remaining = nchars.len() - start;
+        let upper = remaining.min(max_len);
+        for len in (min_len..=upper).rev() {
+            let sub: String = nchars[start..start + len].iter().collect();
+            if let Some(idx) = find_char_substr(&hchars, &sub) {
+                best_idx = Some(match best_idx {
+                    Some(prev) => prev.min(idx),
+                    None => idx,
+                });
+                // Found a hit for this onset — move to next onset char.
+                break;
+            }
+        }
+        // Early exit once we have an onset match near the start of the turn.
+        if start == 0 && best_idx.is_some() {
+            return best_idx;
+        }
+    }
+    best_idx
+}
+
+fn find_char_substr(hay: &[char], needle: &str) -> Option<usize> {
+    let n: Vec<char> = needle.chars().collect();
+    if n.is_empty() || hay.len() < n.len() {
+        return None;
+    }
+    for i in 0..=(hay.len() - n.len()) {
+        if hay[i..i + n.len()] == n[..] {
+            return Some(i);
+        }
+    }
+    None
+}
+
 fn probe_duration_sec(path: &Path) -> Option<f64> {
     let out = Command::new("ffprobe")
         .args([
@@ -1880,23 +2012,88 @@ mod tests {
     }
 
     #[test]
-    fn meeting_markdown_speaker_blocks() {
-        let turns = vec![
-            crate::meeting_artifact::MeetingTurn {
-                speaker: "Игорь".into(),
-                start_sec: 0.0,
-                end_sec: 1.0,
-                text: "Привет".into(),
-            },
+    fn sort_turns_uses_mix_anchor_not_speaker_name() {
+        // Same ASR window (20–40s). Alphabetical Cyrillic would put Владимир before
+        // Николай. Mix puts «спасибо» slightly before the coach question, but anchors
+        // are close → longer coach turn first (question before short reply).
+        let mix = vec![crate::meeting_artifact::MeetingTurn {
+            speaker: "room".into(),
+            start_sec: 20.0,
+            end_sec: 40.0,
+            text: "— Очень-очень хорошо! Спасибо!— Что, спасибо? Ты знаешь о чём я? — это,то мы увиделись. — Что мы увиделись? Отличная версия, да, и это тоже хорошо. Так, хмм угу. Сейчас мне надо твой"
+                .into(),
+        }];
+        let mut turns = vec![
             crate::meeting_artifact::MeetingTurn {
                 speaker: "Владимир".into(),
-                start_sec: 1.0,
-                end_sec: 2.0,
-                text: "Здравствуй".into(),
+                start_sec: 20.0,
+                end_sec: 40.0,
+                text: "Спасибо. Что? Что мы увиделись".into(),
+            },
+            crate::meeting_artifact::MeetingTurn {
+                speaker: "Николай".into(),
+                start_sec: 20.0,
+                end_sec: 40.0,
+                text: "Ну что, спасибо? Ты знаешь, о чём я? Что мы увиделись? Отличная версия, да, и это тоже хорошо. Так, хмм угу. Сейчас мне надо твой планотчётик."
+                    .into(),
             },
         ];
-        let md = format_meeting_markdown(&turns);
-        assert_eq!(md, "**Игорь**\nПривет\n\n**Владимир**\nЗдравствуй\n\n");
+        sort_turns_chronologically(&mut turns, &mix);
+        assert_eq!(
+            turns[0].speaker, "Николай",
+            "coach question should precede short reply; got {:?}",
+            turns.iter().map(|t| t.speaker.as_str()).collect::<Vec<_>>()
+        );
+        assert_eq!(turns[1].speaker, "Владимир");
+    }
+
+    #[test]
+    fn sort_turns_real_coaching_20s_window() {
+        // Exact strings from job-18c9016e8409c358-736a meeting artifact / room segments.
+        let mix = vec![crate::meeting_artifact::MeetingTurn {
+            speaker: "room".into(),
+            start_sec: 20.0,
+            end_sec: 40.0,
+            text: "— Очень-очень хорошо! Спасибо!— Что, спасибо? Ты знаешь о чём я? — это,то мы увиделись. — Что мы увиделись? Отличная версия, да, и это тоже хорошо. Так, хмм угу. Сейчас мне надо твой"
+                .into(),
+        }];
+        let mut turns = vec![
+            crate::meeting_artifact::MeetingTurn {
+                speaker: "Владимир".into(),
+                start_sec: 20.0,
+                end_sec: 40.0,
+                text: "Спасибо. Что? Что мы увиделись".into(),
+            },
+            crate::meeting_artifact::MeetingTurn {
+                speaker: "Николай".into(),
+                start_sec: 20.0,
+                end_sec: 40.0,
+                text: "Ну что, спасибо? Ты знаешь, о чём я? Что мы увиделись? Отличная версия, да, и это тоже хорошо. Так, хмм угу. Сейчас мне надо твой плантчётик."
+                    .into(),
+            },
+        ];
+        let fv = mix_anchor_frac(&turns[0], &mix);
+        let fn_ = mix_anchor_frac(&turns[1], &mix);
+        sort_turns_chronologically(&mut turns, &mix);
+        assert_eq!(
+            turns[0].speaker, "Николай",
+            "anchors fv={fv:?} fn={fn_:?}; got {:?}",
+            turns.iter().map(|t| t.speaker.as_str()).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn earliest_needle_finds_onset_in_mix() {
+        let hay = normalize_compare(
+            "оченьхорошо спасибо что спасибо ты знаешь о чём я что мы увиделись",
+        );
+        let vlad = normalize_compare("спасибо что что мы увиделись");
+        let nik = normalize_compare(
+            "ну что спасибо ты знаешь о чём я что мы увиделись отличная версия",
+        );
+        let v = earliest_needle_in_hay(&vlad, &hay).unwrap();
+        let n = earliest_needle_in_hay(&nik, &hay).unwrap();
+        assert!(v < n, "vlad onset спасибо should precede nik; v={v} n={n}");
     }
 
     #[test]

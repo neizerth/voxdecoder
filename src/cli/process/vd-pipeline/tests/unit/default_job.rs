@@ -49,7 +49,7 @@ fn default_always_includes_prepare_context() {
         .leaf_steps()
         .iter()
         .any(|s| s.r#use == Capability::PrepareContext));
-    assert_eq!(job.context.docs, Some(PathBuf::from(".")));
+    assert_eq!(job.context.docs, None);
 }
 
 #[test]

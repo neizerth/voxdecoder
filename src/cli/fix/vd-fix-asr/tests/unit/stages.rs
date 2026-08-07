@@ -166,6 +166,27 @@ mod punctuation_stage {
         assert_eq!(out.text, "Привет, как дела?");
         assert!(out.hits.is_empty());
     }
+
+    #[test]
+    fn collapses_same_mark_across_chunk_stitch_space() {
+        // ADR 0020 Tier 0 #4 — two chunks each independently closed the sentence
+        // right at the stitch boundary.
+        let out = punctuation::stage().run("круто. . дальше", &ConfidencePolicy::default());
+        assert_eq!(out.text, "круто. дальше");
+    }
+
+    #[test]
+    fn drops_comma_immediately_before_terminal_mark() {
+        let out = punctuation::stage().run("круто,. дальше", &ConfidencePolicy::default());
+        assert_eq!(out.text, "круто. дальше");
+    }
+
+    #[test]
+    fn does_not_touch_ordinary_sentence_break() {
+        let out = punctuation::stage().run("Круто. Дальше идём", &ConfidencePolicy::default());
+        assert_eq!(out.text, "Круто. Дальше идём");
+        assert!(out.hits.is_empty());
+    }
 }
 
 mod duplicate_stage {
@@ -308,6 +329,27 @@ mod merge_split_stage {
     fn leaves_unrelated_text_alone() {
         let out = merge_split::stage().run("привет, как дела", &ConfidencePolicy::default());
         assert_eq!(out.text, "привет, как дела");
+        assert!(out.hits.is_empty());
+    }
+
+    #[test]
+    fn dedupe_splits_duplicated_trailing_syllable_not_in_static_table() {
+        // ADR 0020 Tier 0 #3 — real defect from an actual transcript, not a curated table
+        // entry: the bundled dictionary confirms "отлично" is a real word, "отличноно" isn't.
+        let out = merge_split::stage().run("да, видно, отличноно", &ConfidencePolicy::default());
+        assert_eq!(out.text, "да, видно, отлично");
+    }
+
+    #[test]
+    fn dedupe_restores_leading_case() {
+        let out = merge_split::stage().run("Отличноно", &ConfidencePolicy::default());
+        assert_eq!(out.text, "Отлично");
+    }
+
+    #[test]
+    fn dedupe_does_not_touch_real_words() {
+        let out = merge_split::stage().run("отлично, привет", &ConfidencePolicy::default());
+        assert_eq!(out.text, "отлично, привет");
         assert!(out.hits.is_empty());
     }
 }
