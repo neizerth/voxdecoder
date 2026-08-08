@@ -14,6 +14,8 @@ fn base_args() -> DefaultJobArgs {
         flash: false,
         speed: None,
         docs: None,
+        ai_clean: None,
+        ai_clean_enabled: true,
         output_dir: None,
         working_dir: None,
         continue_on_error: false,

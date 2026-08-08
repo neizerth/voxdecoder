@@ -35,7 +35,7 @@ Naming: `asr/` — job name, never `engine/` / `model/` / `pipeline/`.
 - translate
 - use audio / re-run ASR
 - restyle presentation (`vd-fix-casing`)
-- invent information unsupported by the transcript, neighbors, or `--context`
+- invent information unsupported by the transcript, neighbors, or `--materials`
 
 ---
 
@@ -71,7 +71,7 @@ src/cli/fix/vd-fix-asr/
 │   ├── context/                # read-only — never &mut
 │   │   ├── mod.rs
 │   │   ├── neighbors.rs
-│   │   ├── materials.rs        # --context: md / pdf / code / glossary / …
+│   │   ├── materials.rs        # --materials: md / pdf / code / glossary / …
 │   │   └── visit.rs            # visit_text_spans (neighbors + materials)
 │   ├── paths.rs                # VD_FIX_ASR_* via `vd_artifact::paths`
 │   └── asr/                    # this binary only — not a shared fix engine
@@ -138,7 +138,7 @@ pub struct FixResult {
 ```rust
 pub struct AsrLoadOptions {
     pub language: Language,
-    /// Paths from repeatable `--context` (docs, glossaries, dictionaries, code, …).
+    /// Paths from repeatable `--materials` (docs, glossaries, dictionaries, code, …).
     pub context_paths: Vec<PathBuf>,
     /// Neighboring segments window (CLI `--context-neighbors`).
     pub neighbor_window: u32,
@@ -158,7 +158,7 @@ Unlike `vd-fix-casing`, the fixer may **change words**. Guarantees are structura
 | `cli/` | UX from [cli.md](cli.md) |
 | `config/` | Persist + merge into `ResolvedRun` |
 | `assets/` | Catalog / pack / cache (**possible future** — not backend-specific) |
-| `context/` | Neighbors + `--context` materials — **read-only, never `&mut`**; `visit_text_spans` |
+| `context/` | Neighbors + `--materials` — **read-only, never `&mut`**; `visit_text_spans` |
 | `paths.rs` | `VD_FIX_ASR_*` via `vd_artifact::paths` |
 | `asr/` | Wording rewriter (text + read-only context) |
 
@@ -187,13 +187,13 @@ Until then, prefer a builtin/default path with no `install` requirement. Env / f
 |-------|----------------|------|
 | `assets/` | **packs** (future) | optional downloadable assets if ever needed |
 | shared crates | **structure + paths** | `vd-artifact` + `vd-output` |
-| `context/` | **hints** | neighbors + `--context` materials; **read-only forever** |
+| `context/` | **hints** | neighbors + `--materials`; **read-only forever** |
 | `asr/` | **text** | wording repair inside the current span |
 | `cli/` | **UX** | flags, dry-run, progress, exit codes |
 
 ### `context/` immutability
 
-`context/` must **never** take or expose `&mut` to artifact text or materials. Neighbor windows and `--context` sources are hints only. The only mutable handle in the fix loop is the current `TextSpan::text`.
+`context/` must **never** take or expose `&mut` to artifact text or materials. Neighbor windows and `--materials` sources are hints only. The only mutable handle in the fix loop is the current `TextSpan::text`.
 
 ### Pipeline (planned)
 
@@ -201,7 +201,7 @@ Until then, prefer a builtin/default path with no `install` requirement. Env / f
 artifact::load              → typed artifact (know ArtifactType)
 count / index text spans    → progress denominator + SpanId/index
 output::path                → where to write (may depend on type)
-context::load               → --context materials / neighbor policy (read-only)
+context::load               → --materials / neighbor policy (read-only)
 artifact.visit_text_spans   → for each span + auto ctx
   asr::fixer.fix           → FixResult (words may change; this span only)
 artifact::write             → same ArtifactType
@@ -289,7 +289,7 @@ All tests under `tests/` — **no** `#[cfg(test)]` in `src/`.
 | `tests/unit/cli.rs` | clap / conflicts |
 | `tests/unit/context.rs` | read-only; materials load; neighbor window |
 | `tests/unit/asr.rs` | ru+en-insertions fixtures; structural guarantees; non-goals |
-| `tests/e2e/binary.rs` | progress `span`/`span_total`, dry-run, `--context` |
+| `tests/e2e/binary.rs` | progress `span`/`span_total`, dry-run, `--materials` |
 | `src/crates/*/tests/unit/` | artifact detect / spans / roundtrip / output paths |
 
 ```bash

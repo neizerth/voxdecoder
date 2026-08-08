@@ -40,6 +40,7 @@ pub fn build_audio_request(
     output_dir: Option<&PathBuf>,
     working_dir: Option<&PathBuf>,
     overwrite: bool,
+    no_ai: bool,
 ) -> Value {
     let audio = match media {
         MediaRef::Path(p) => json!({ "path": p }),
@@ -54,6 +55,7 @@ pub fn build_audio_request(
         "output_dir": output_dir,
         "working_dir": working_dir,
         "overwrite": overwrite,
+        "no_ai": no_ai,
     })
 }
 
@@ -67,6 +69,7 @@ pub fn build_meeting_request(
     output_dir: Option<&PathBuf>,
     working_dir: Option<&PathBuf>,
     overwrite: bool,
+    no_ai: bool,
     extra_participants: Option<&AdditionalParticipants>,
     alignment_mode: Option<&str>,
 ) -> Value {
@@ -80,6 +83,9 @@ pub fn build_meeting_request(
         "working_dir": working_dir,
         "overwrite": overwrite,
     });
+    if no_ai {
+        req["options"] = json!({ "ai_clean_enabled": false });
+    }
     if let Some(extra) = extra_participants {
         req["meeting"] = json!({ "participants": participants_json(inputs_participant_count(&req), extra) });
     }
@@ -647,6 +653,7 @@ mod tests {
             None,
             None,
             false,
+            false,
         );
         assert_eq!(req["engine"], "gigaam");
         assert_eq!(req["audio"]["path"], "test.wav");
@@ -664,6 +671,7 @@ mod tests {
             None,
             None,
             false,
+            false,
         );
         assert_eq!(req["audio"]["url"], "https://example.com/audio.mp3");
         assert!(req["audio"].get("path").is_none());
@@ -680,6 +688,7 @@ mod tests {
             Some(&PathBuf::from("./out")),
             None,
             true,
+            false,
         );
         assert_eq!(req["model"], "v3");
         assert_eq!(req["device"], "metal");
@@ -701,6 +710,7 @@ mod tests {
             None,
             None,
             false,
+            false,
             None,
             None,
         );
@@ -713,7 +723,7 @@ mod tests {
     fn build_meeting_request_with_alignment_mode() {
         let inputs = vec![json!({"role": "room", "path": "mix.wav"})];
         let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, None, Some("end"),
+            inputs, None, None, None, None, None, None, false, false, None, Some("end"),
         );
         assert_eq!(req["meeting"]["alignment"]["mode"], "end");
     }
@@ -738,6 +748,7 @@ mod tests {
             None,
             None,
             false,
+            false,
             Some(&extra),
             Some("start"),
         );
@@ -760,7 +771,7 @@ mod tests {
             named: Vec::new(),
         };
         let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, Some(&extra), None,
+            inputs, None, None, None, None, None, None, false, false, Some(&extra), None,
         );
         // 2 recorded + hint(5-7) = 7-9.
         assert_eq!(req["meeting"]["participants"]["expected"]["min"], 7);
@@ -791,7 +802,7 @@ mod tests {
             ],
         };
         let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, Some(&extra), None,
+            inputs, None, None, None, None, None, None, false, false, Some(&extra), None,
         );
         let known = req["meeting"]["participants"]["known"].as_array().unwrap();
         assert_eq!(known.len(), 2);
@@ -816,7 +827,7 @@ mod tests {
             }],
         };
         let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, Some(&extra), None,
+            inputs, None, None, None, None, None, None, false, false, Some(&extra), None,
         );
         let known = req["meeting"]["participants"]["known"].as_array().unwrap();
         assert!(known[0].get("constraints").is_none());

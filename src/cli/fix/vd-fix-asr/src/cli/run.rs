@@ -22,6 +22,7 @@ pub struct RunArgs {
     pub overwrite: bool,
     pub language: Option<Language>,
     pub context: Vec<PathBuf>,
+    pub no_context: bool,
     pub context_neighbors: Option<u32>,
     pub dry_run: bool,
     pub json: bool,
@@ -77,6 +78,7 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
             overwrite: args.overwrite,
             cli_in_place: args.in_place,
             context: args.context.clone(),
+            no_context: args.no_context,
             context_neighbors: args.context_neighbors,
         },
     )

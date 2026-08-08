@@ -18,6 +18,7 @@ pub struct RunOverrides {
     pub overwrite: bool,
     pub cli_in_place: bool,
     pub terms: Vec<PathBuf>,
+    pub no_context: bool,
     pub shipping: bool,
 }
 
@@ -107,7 +108,9 @@ pub fn resolve_run(
         default_file_name: crate::output::fixed_file_name(&input, artifact_type.extension()),
     })?;
 
-    let terms = if ov.terms.is_empty() {
+    let terms = if ov.no_context {
+        Vec::new()
+    } else if ov.terms.is_empty() {
         let mut found = vd_artifact::paths::autodiscover_project_dirs(&input);
         if let Some(dir) = input.parent() {
             found.extend(vd_assets::sibling_dict_files(dir));

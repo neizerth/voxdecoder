@@ -38,7 +38,7 @@ Example target mix:
 - [x] Accept `ru` at CLI / config; unknown codes → exit 2.
 - [x] Fixtures: Russian ASR noise + English technical insertions.
 - [x] Wire `language` into `AsrFixer::load`.
-- [x] `--context` materials + neighbor window.
+- [x] `--materials` + neighbor window.
 - [x] Unit / e2e coverage for `ru` wording repair.
 - [ ] Decide later whether optional `install` / packs are needed.
 

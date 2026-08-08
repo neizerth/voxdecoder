@@ -4,6 +4,9 @@
     "audio": "meeting.ogg"
   },
   "context": {},
+  "resources": {
+    "llm": 1
+  },
   "steps": [
     {
       "use": "preprocess",
@@ -44,6 +47,13 @@
     },
     {
       "use": "fix-layout"
+    },
+    {
+      "use": "fix-ai",
+      "options": {
+        "strategies": ["make-natural", "remove-fillers"]
+      },
+      "resource": "llm"
     }
   ]
 }

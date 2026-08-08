@@ -30,6 +30,8 @@ vd-cli = { path = "../../../crates/vd-cli" }
 vd-pipeline = { path = "../vd-pipeline" }
 vd-progress = { path = "../../../crates/vd-progress" }
 vd-url = { path = "../vd-url" }
+vd-artifact = { path = "../../../crates/vd-artifact" }
+vd-context = { path = "../../../crates/vd-context" }
 atty = "0.2"
 
 [dev-dependencies]

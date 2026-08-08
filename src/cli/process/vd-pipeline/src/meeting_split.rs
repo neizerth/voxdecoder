@@ -161,6 +161,11 @@ fn build_window_queues(
     let mut by_speaker: std::collections::BTreeMap<String, Vec<usize>> =
         std::collections::BTreeMap::new();
     for (i, t) in participants.iter().enumerate() {
+        // Already distributed (claimed + flushed) into an earlier overlapping
+        // window — re-adding it here would re-emit those same words verbatim.
+        if consumed[i] {
+            continue;
+        }
         if !time_overlap(t, mix_turn) {
             continue;
         }
@@ -615,6 +620,36 @@ mod tests {
                 t.text
             );
         }
+    }
+
+    #[test]
+    fn turn_straddling_two_mix_windows_is_not_duplicated() {
+        // Participant turn spans both mix windows (common: ~20s ASR chunks
+        // don't align with room-mix segmentation). It must be distributed
+        // once total, not re-tokenized fresh into each overlapping window.
+        let mix = vec![
+            turn("room", 0.0, 20.0, "— Первая часть разговора закончилась."),
+            turn("room", 20.0, 40.0, "— Вторая часть разговора продолжается."),
+        ];
+        let participants = vec![
+            turn(
+                "Владимир",
+                10.0,
+                30.0,
+                "Первая часть разговора закончилась. Вторая часть разговора продолжается.",
+            ),
+            turn("Николай", 0.0, 40.0, "угу угу угу угу"),
+        ];
+        let out = split_turns_by_mix(&participants, &mix);
+        let occurrences = out
+            .iter()
+            .filter(|t| t.speaker == "Владимир")
+            .filter(|t| t.text.to_lowercase().contains("первая часть"))
+            .count();
+        assert_eq!(
+            occurrences, 1,
+            "\"первая часть\" must appear exactly once, got turns={out:?}"
+        );
     }
 
     #[test]

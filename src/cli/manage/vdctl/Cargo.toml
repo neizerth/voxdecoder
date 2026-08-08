@@ -28,6 +28,8 @@ directories = "6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 vd-srv = { path = "../vd-srv" }
 vd-artifact = { path = "../../../crates/vd-artifact" }
+vd-context = { path = "../../../crates/vd-context" }
+vd-cli = { path = "../../../crates/vd-cli" }
 
 [dev-dependencies]
 tempfile = "3"

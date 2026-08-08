@@ -68,8 +68,12 @@ pub struct RunCli {
     )]
     pub language: Option<String>,
     /// Project assets from `vd-assets` (default: nearest `.voxdecoder` if present). Repeatable; last wins.
-    #[arg(long = "terms")]
+    #[arg(long = "terms", conflicts_with = "no_context")]
     pub terms: Vec<PathBuf>,
+    /// Disable autodiscovery of `.voxdecoder` dictionaries/glossaries entirely
+    /// (ADR 0021) — no `--terms` and no autodiscovered ones either.
+    #[arg(long = "no-context")]
+    pub no_context: bool,
     /// Disable the shipping lexicon (corporate-only glossaries).
     #[arg(long = "no-shipping-lexicon")]
     pub no_shipping_lexicon: bool,
@@ -216,6 +220,7 @@ fn validate_run(cli: RunCli) -> Result<RunArgs, CliError> {
         overwrite: cli.overwrite,
         language,
         terms: cli.terms,
+        no_context: cli.no_context,
         shipping: !cli.no_shipping_lexicon,
         dry_run: cli.dry_run,
         json: cli.json,

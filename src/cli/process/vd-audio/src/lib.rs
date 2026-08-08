@@ -3,6 +3,7 @@
 pub mod alignment;
 pub mod cli;
 pub mod config;
+pub mod context;
 pub mod docs;
 pub mod error;
 pub mod input_decision;
@@ -12,6 +13,7 @@ pub mod progress;
 pub mod runtime;
 
 pub use alignment::{prompt_alignment_mode, AlignmentModeChoice};
+pub use context::{prompt_context_choice, resolve_context_docs};
 pub use docs::resolve_docs_path;
 pub use error::AudioError;
 pub use input_decision::{

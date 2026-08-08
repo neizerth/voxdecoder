@@ -62,7 +62,8 @@ vd-audio recording.wav --docs ./docs
 | `--asr` | — | `gigaam` | Transcribe engine → request `engine` |
 | `--model` | `-m` | — | → request `model` |
 | `--device` | — | — | → request `device` |
-| `--docs` | — | — | Context materials → request `docs` (single-audio) / `role: context` input (meeting). If unset, cwd is considered when it has ≤10 text/Office/PDF files. Larger folders prompt **Use as context? (default No)**. |
+| `--docs` | — | — | Context materials → request `docs` (single-audio) / `role: context` input (meeting). If unset, `<working_dir>/materials/` is considered (never the working dir itself — job outputs like `meeting.json`/`*.clean.md` live there and must never be swept in as glossary material) when it has ≤10 text/Office/PDF files. Larger folders prompt **Use as context? (default No)**. Missing/absent `materials/` → no docs. |
+| `--context` | — | — | Named Context bundle from `vdctl context add` (ADR 0021), repeatable. Layers on top of `--docs`; more than one source merges `terms.yml` into a staging dir (last-wins). Skips the cwd-scan / large-folder prompt entirely when set. |
 | `--output-dir` | `-d` | — | → request `output_dir` |
 | `--working-dir` | — | cwd | → request `working_dir` |
 | `--dry-run` | — | — | `plan.audio`/`plan.meeting` with `execute: false` — print the planned Job, submit nothing |

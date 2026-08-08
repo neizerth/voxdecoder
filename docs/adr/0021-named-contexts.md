@@ -1,6 +1,6 @@
 # ADR 0021 — Named Contexts: Reusable Dictionary/Materials Bundles
 
-**Status:** Proposed — planning only, no implementation.
+**Status:** Implemented. `vd-context` crate (storage/manifest/ingestion), `vdctl context add|remove|list|show` (with delete confirmation), `--no-context`, `--materials` (vd-fix-asr's own renamed flag, `--context` kept as a deprecated alias), `vd-audio` and `vd-meeting` `--context <name>` / interactive wizard steps (both only appear when Contexts actually exist and none was passed explicitly), `AudioRequest`/`MeetingPlanRequest.context: Vec<String>` wired through `plan.audio`/`plan.meeting` and the `process_audio`/`process_meeting` MCP tool schemas, and per-Context `dictionaries/` (Hunspell `.aff`/`.dic`) as a real Stage 4 dedupe consumer (a Context's own dictionary wins over the global `.voxdecoder/dictionaries/` one) are all shipped and tested, including end-to-end binary verification (not just unit tests) for the MCP path (`vdctl api plan.audio`) and the per-Context dictionary path.
 **Type:** ADR
 **Date:** 2026-08-07
 
@@ -93,25 +93,28 @@ No such flag exists today (confirmed: `src/cli/process/vd-audio/src/cli/mod.rs:6
 
 `vd-audio`'s interactive wizard (ADR 0018) gets a new step after its existing prompts: *"Use a context? [Skip / Use default / Choose...]"*
 
-- **Skip** — no context, current behavior, unchanged default.
-- **Use default** — a designated default Context (mechanism TBD: likely a `default: true` field in one context's `manifest.yml`, or a `.voxdecoder/contexts/.default` pointer file — open question, not decided here).
-- **Choose...** — lists `vdctl context list` output via `vd_cli::choose` (the same arrow-key select primitive already shipped this session for the accept/edit/drop prompt), multi-select if more than one Context should stack.
+**"Default" resolved — it's not a named Context at all.** "Default" is exactly the autodiscovery pipeline already shipped this session (`vd_artifact::paths::autodiscover_project_dirs` + `vd_assets::sibling_dict_files`): the bundled `ru_RU`/`en_US` Hunspell dictionaries plus whatever `.dict.yaml`/`terms.yml` autodiscovery finds walking up from cwd and from the input audio file's own folder. It already runs unconditionally today whenever `--terms`/`--context` isn't passed — no `default: true` manifest field, no pointer file, no `set-default` command needed. Named Contexts (this ADR's actual subject) are a strictly **additive** layer on top, not a replacement.
+
+- **Skip** — the one thing not yet possible: explicitly *disable* autodiscovery for a run where the domain dictionaries would misfire. Needs a new `--no-context` (or `--context none`) flag threaded into `vd-fix-terms`'s and `vd-fix-asr`'s `resolve_run`, short-circuiting the `autodiscover_project_dirs` + `sibling_dict_files` calls entirely. Not yet implemented — deferred to the same pass as the rest of this ADR.
+- **Use default** — pass nothing; autodiscovery behaves exactly as it does today. No new code.
+- **Choose...** — lists `vdctl context list` output via `vd_cli::choose` (the same arrow-key select primitive already shipped this session for the accept/edit/drop prompt), multi-select if more than one Context should stack **on top of** autodiscovery, not instead of it.
 
 `vd-meeting`'s wizard gets the same step for consistency, since it shares the materials/terms pipeline downstream — not explicitly requested but a direct consequence of not wanting two different context-selection UIs in sibling tools.
 
-### Delivery path: `vdctl` → `vd-context` service, or direct file writes?
+### Delivery path — decided: new `vd-context` library crate, thin CLI on top
 
-Open question, not resolved here. Two shapes considered:
+Not a `vdctl` vs `vd-srv` choice — that framing conflated two different questions (where does the logic *live* vs which surface calls it). Resolved by SRP: the Context storage/manifest/ingestion logic is its own concern, distinct from both "CLI argument parsing" and "daemon RPC surface."
 
-1. **Direct**: `vdctl context add` writes straight to `.voxdecoder/contexts/<slug>/` on the local filesystem, no daemon involved — matches how `--terms`/`--dictionary` work today (plain files, no service).
-2. **Through `vd-srv`**: a new `vd-context` capability/module on the existing local daemon (`vd-srv`), so remote/MCP-driven context management is possible the same way job submission already is.
+**`src/crates/vd-context` (new library crate).** Owns: the Context directory format (`manifest.yml` schema, slug normalization), `add`/`remove`/`list`/`show` as plain functions, and ingestion — which itself just dispatches to `vd_assets::convert::run()` / `vd_assets::is_terms_file()` (already shipped this session) rather than reimplementing file-type handling. Mirrors the precedent already proven in this codebase: `vd_assets::dict` is exactly this shape — a reusable library consumed independently by both `vd-fix-terms` and `vd-fix-asr`, no daemon involved.
 
-**Leaning direct (1)** for the first cut — it's strictly simpler, matches every other dictionary/materials mechanism in the codebase today (all plain files, no daemon round-trip), and a service wrapper can be added later without changing the on-disk format if MCP-driven context management turns out to be wanted. Not committing to this in the Decision section above because it wasn't explicitly settled in the request that spawned this ADR.
+- **`vdctl context add|remove|list|show`** — thin CLI shell over `vd-context`, same relationship `vdctl`'s existing `Assets{ action }` has to `vd-assets`. No business logic in `vdctl` itself.
+- **`vd-srv`** — not built in this pass. If MCP/HTTP-driven context management is ever wanted, it adds a thin RPC wrapper over the *same* `vd-context` crate — no duplicated storage/ingestion logic, no refactor of the crate itself required.
+
+This settles the "direct vs daemon" question as a non-issue: `vdctl` already *is* direct (no daemon) by construction, since it links `vd-context` as a library rather than shelling out or making an RPC call. A daemon-mediated path is purely additive, later, if needed.
 
 ## Non-goals (this pass)
 
-- Do not implement anything yet — this ADR is planning only, matching how ADR 0020 shipped (drafted first, Tier 0 implemented later on explicit go-ahead).
-- Do not decide the "default context" mechanism — flagged as an open question above.
+- Do not implement anything yet — this ADR is planning only, matching how ADR 0020 shipped (drafted first, Tier 0 implemented later on explicit go-ahead). This includes `--no-context` — decided (see Skill/wizard integration above), not yet built.
 - Do not extend `vd-assets` to support `.pptx` — out of scope, just noted as a pre-existing gap this feature will surface.
 - Do not fix `vd-fix-terms`'s stale doc comment claiming automatic "nearest `.voxdecoder`" discovery (`src/cli/fix/vd-fix-terms/src/cli/mod.rs:70`) that was never implemented — this ADR's Context resolution supersedes the need for that specific behavior, but the stale doc comment itself is a separate, tiny cleanup.
 

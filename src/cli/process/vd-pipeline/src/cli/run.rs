@@ -102,6 +102,8 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
             working_dir: args.working_dir.clone(),
             continue_on_error,
             overwrite: args.overwrite,
+            ai_clean: None,
+            ai_clean_enabled: true,
         })
     };
 

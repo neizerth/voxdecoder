@@ -4,12 +4,30 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BuildOptions {
     #[serde(default)]
     pub executor: ExecutorOptions,
     #[serde(default)]
     pub transcribe: TranscribeDefaults,
+    /// Generative style-polish pass (ADR 0020 Tier 2) — on by default. `false`
+    /// drops the `fix-ai` step from the meeting pipeline entirely.
+    #[serde(default = "default_true")]
+    pub ai_clean_enabled: bool,
+}
+
+impl Default for BuildOptions {
+    fn default() -> Self {
+        Self {
+            executor: ExecutorOptions::default(),
+            transcribe: TranscribeDefaults::default(),
+            ai_clean_enabled: true,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

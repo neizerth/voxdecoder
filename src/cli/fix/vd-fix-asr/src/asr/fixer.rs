@@ -51,6 +51,10 @@ impl AsrError {
 #[derive(Debug)]
 pub struct AsrFixer {
     materials: Materials,
+    /// Raw `--materials`/`--context` paths (ADR 0021), as given — *not*
+    /// `materials.source_paths` (which is individual ingested *files*, not the
+    /// Context root, so it can't be used to find a Context's `dictionaries/` subdir).
+    context_dirs: Vec<std::path::PathBuf>,
     dictionary: Arc<HashMap<String, String>>,
     policy: ConfidencePolicy,
     #[allow(dead_code)]
@@ -60,6 +64,7 @@ pub struct AsrFixer {
 impl AsrFixer {
     pub fn load(opts: AsrLoadOptions) -> Result<Self, AsrError> {
         let materials = load_materials(&opts.context_paths).map_err(AsrError::BackendInit)?;
+        let context_dirs = opts.context_paths.clone();
         let dictionary = lang::resolve_dictionary(
             opts.language,
             &opts.dictionary_paths,
@@ -67,6 +72,7 @@ impl AsrFixer {
         );
         Ok(Self {
             materials,
+            context_dirs,
             dictionary: Arc::new(dictionary),
             policy: opts.confidence_policy,
             neighbor_window: opts.neighbor_window,
@@ -88,7 +94,7 @@ impl AsrFixer {
             Box::new(spacing::stage()),
             Box::new(punctuation::stage()),
             Box::new(duplicate::stage()),
-            Box::new(merge_split::stage()),
+            Box::new(merge_split::stage(self.context_dirs.clone())),
             Box::new(alphabet::stage()),
             Box::new(dictionary::stage(Arc::clone(&self.dictionary))),
         ])

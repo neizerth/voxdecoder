@@ -61,7 +61,7 @@ English identifiers and code-switched fragments stay in the language that was sp
 ```bash
 vd-fix-asr run -i meeting.txt
 vd-fix-asr run -i meeting.txt --progress=json
-vd-fix-asr run -i meeting.srt --context ./assets
+vd-fix-asr run -i meeting.srt --materials ./assets
 ```
 
 Builtin rules backend — no `install` required. Optional packs remain a possible future.
@@ -76,7 +76,7 @@ Wording repair is a different job from presentation and terminology:
 |-------|-------------|----------|
 | Changes | Misrecognized words / local sense; character-level spacing + punctuation cleanup (ADR 0010) | Case decisions / paragraph layout (`vd-fix-casing`, `vd-fix-layout`) |
 | Scope | What was misheard | Canonical product names (`vd-fix-terms`) |
-| Context | Neighboring segments + `--context` materials | Re-transcription from audio |
+| Context | Neighboring segments + `--materials` | Re-transcription from audio |
 | Output type | Same as input | Never restyles into another format |
 | Language focus | `ru` + English insertions first | Pure EN / DE until requested |
 
@@ -100,7 +100,7 @@ Shared I/O via [`crates/`](../../../crates/) (do not fork artifact/output/progre
 - neighboring segments for discourse context
 - **glossary** — project terminology hints for recognition (not canonical locking)
 - **dictionaries** — additional vocabulary
-- **`--context`** — prefer `vd-assets` output (`./assets`); also text/Markdown. Recognition hints, not canonical locking
+- **`--materials`** — prefer `vd-assets` output (`./assets`); also text/Markdown. Recognition hints, not canonical locking
 
 **Does not**
 
@@ -141,7 +141,7 @@ It **may** change words, but **only inside transcript text spans**.
 
 - the transcript
 - neighboring context
-- supplied `--context` materials
+- supplied `--materials`
 
 It never:
 
@@ -167,4 +167,4 @@ Full flag surface, progress, exit codes: [cli.md](cli.md).
 
 ## Public contract note
 
-Model family, inference runtime, and backend implementation are intentionally **outside** the public CLI contract. The CLI exposes language, wording repair, optional `--context`, and progress — not Candle / ONNX / llama / engine brands.
+Model family, inference runtime, and backend implementation are intentionally **outside** the public CLI contract. The CLI exposes language, wording repair, optional `--materials`, and progress — not Candle / ONNX / llama / engine brands.

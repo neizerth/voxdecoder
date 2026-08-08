@@ -8,7 +8,7 @@ use vd_meeting::{
     plan_job, BuildOptions, InputPurpose, InputRole, MeetingModel, MeetingOutput, MeetingRequest,
     TranscribeDefaults,
 };
-use vd_pipeline::{default_job, DefaultJobArgs, Job, TranscribeEngine};
+use vd_pipeline::{default_job, AiCleanArgs, DefaultJobArgs, Job, TranscribeEngine};
 
 use crate::store::JobStore;
 
@@ -31,6 +31,11 @@ pub struct AudioRequest {
     pub provider: Option<String>,
     #[serde(default)]
     pub docs: Option<PathBuf>,
+    /// Named Context bundle(s) from `vdctl context add` (ADR 0021). Layers on top of
+    /// `docs`, not a replacement — see `resolve_named_context`. Requires `working_dir`
+    /// (there's no server-side cwd equivalent to anchor `.voxdecoder/contexts/` against).
+    #[serde(default)]
+    pub context: Vec<String>,
     #[serde(default)]
     pub output_dir: Option<PathBuf>,
     #[serde(default)]
@@ -39,6 +44,47 @@ pub struct AudioRequest {
     pub continue_on_error: bool,
     #[serde(default = "default_true")]
     pub overwrite: bool,
+    /// Generative style-polish pass (ADR 0020 Tier 2) overrides — `None`/absent
+    /// runs it with default strategies/model. Ignored when `no_ai` is set.
+    #[serde(default)]
+    pub ai_clean: Option<AiCleanRequest>,
+    /// On by default. `true` drops the `fix-ai` step from the pipeline entirely.
+    #[serde(default)]
+    pub no_ai: bool,
+}
+
+/// `strategies` must be non-empty when `ai_clean` is set at all — ADR 0011: "select at
+/// least one ... or Skip for none." Omitting the whole `ai_clean` object *is* Skip.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiCleanRequest {
+    pub strategies: Vec<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub host: Option<String>,
+}
+
+/// Resolve `context` names (+ `docs`) into the single `docs` path to pass into
+/// `DefaultJobArgs`/`MeetingRequest`. Shared by `plan_audio` and `materialize_meeting`.
+fn resolve_named_context(
+    context: &[String],
+    docs: Option<&Path>,
+    working_dir: Option<&Path>,
+) -> Result<Option<PathBuf>, PlanError> {
+    if context.is_empty() {
+        return Ok(docs.map(Path::to_path_buf));
+    }
+    let root = working_dir.ok_or_else(|| {
+        PlanError::InvalidInput(
+            "context requires working_dir (no server-side cwd to locate .voxdecoder/contexts/)"
+                .into(),
+        )
+    })?;
+    let voxdecoder_dir = root.join(vd_artifact::paths::DEFAULT_PROJECT_DIR_NAME);
+    vd_context::resolve_docs(&voxdecoder_dir, context, docs).map_err(|e| match e {
+        vd_context::ResolveError::NotFound(..) => PlanError::InvalidInput(e.to_string()),
+        vd_context::ResolveError::Merge(_) => PlanError::Io(e.to_string()),
+    })
 }
 
 fn default_true() -> bool {
@@ -90,6 +136,13 @@ pub fn plan_audio(
         None => TranscribeEngine::Gigaam,
     };
 
+    let docs = resolve_named_context(
+        &request.context,
+        request.docs.as_deref(),
+        request.working_dir.as_deref(),
+    )?;
+    let ai_clean = resolve_ai_clean(request.ai_clean.as_ref())?;
+
     Ok(default_job(&DefaultJobArgs {
         audio,
         engine,
@@ -97,11 +150,30 @@ pub fn plan_audio(
         device: request.device.clone(),
         flash: request.flash,
         speed: request.speed,
-        docs: request.docs.clone(),
+        docs,
         output_dir: request.output_dir.clone(),
         working_dir: request.working_dir.clone(),
         continue_on_error: request.continue_on_error,
         overwrite: request.overwrite,
+        ai_clean,
+        ai_clean_enabled: !request.no_ai,
+    }))
+}
+
+/// `ai_clean: Some({strategies: []})` is a caller mistake, not "Skip" (Skip is
+/// omitting `ai_clean` entirely) — reject it clearly instead of silently
+/// running `vd-fix-ai` with nothing to do.
+fn resolve_ai_clean(req: Option<&AiCleanRequest>) -> Result<Option<AiCleanArgs>, PlanError> {
+    let Some(req) = req else { return Ok(None) };
+    if req.strategies.is_empty() {
+        return Err(PlanError::InvalidInput(
+            "ai_clean.strategies must be non-empty when ai_clean is set (omit ai_clean entirely to skip)".into(),
+        ));
+    }
+    Ok(Some(AiCleanArgs {
+        strategies: req.strategies.clone(),
+        model: req.model.clone(),
+        host: req.host.clone(),
     }))
 }
 
@@ -235,6 +307,10 @@ pub struct MeetingPlanRequest {
     /// Accompanying documents (folder or file) → `role: context` for prepare-context / fix-*.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs: Option<PathBuf>,
+    /// Named Context bundle(s) from `vdctl context add` (ADR 0021), repeatable — each
+    /// becomes its own `role: context` input alongside `docs`. Requires `working_dir`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context: Vec<String>,
     /// Overwrite existing prepared / transcript / meeting artifacts (default false = reuse).
     #[serde(default)]
     pub overwrite: bool,
@@ -341,6 +417,35 @@ fn materialize_meeting(
             inputs.push(vd_meeting::InputSource {
                 role: InputRole::Context,
                 path: docs.clone(),
+                url: None,
+                participant: None,
+                purposes: Vec::new(),
+                subtitles: None,
+                provider: None,
+            });
+        }
+    }
+
+    if !request.context.is_empty() {
+        let root = request.working_dir.as_deref().ok_or_else(|| {
+            PlanError::InvalidInput(
+                "context requires working_dir (no server-side cwd to locate .voxdecoder/contexts/)"
+                    .into(),
+            )
+        })?;
+        let voxdecoder_dir = root.join(vd_artifact::paths::DEFAULT_PROJECT_DIR_NAME);
+        for name in &request.context {
+            let slug = vd_context::slugify(name);
+            let dir = vd_context::contexts_root(&voxdecoder_dir).join(&slug);
+            if !dir.is_dir() {
+                return Err(PlanError::InvalidInput(format!(
+                    "context '{name}' not found (looked for {}) — run `vdctl context list`",
+                    dir.display()
+                )));
+            }
+            inputs.push(vd_meeting::InputSource {
+                role: InputRole::Context,
+                path: dir,
                 url: None,
                 participant: None,
                 purposes: Vec::new(),

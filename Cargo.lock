@@ -3666,6 +3666,8 @@ dependencies = [
  "once_cell",
  "rustls",
  "rustls-pki-types",
+ "serde",
+ "serde_json",
  "url",
  "webpki-roots 0.26.11",
 ]
@@ -3741,8 +3743,10 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.19",
  "toml",
+ "vd-artifact",
  "vd-classify",
  "vd-cli",
+ "vd-context",
  "vd-pipeline",
  "vd-progress",
  "vd-srv",
@@ -3766,6 +3770,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vd-context"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_yaml",
+ "tempfile",
+ "thiserror 2.0.19",
+ "vd-assets",
+]
+
+[[package]]
 name = "vd-diarize"
 version = "0.1.0"
 dependencies = [
@@ -3778,6 +3793,21 @@ dependencies = [
  "thiserror 2.0.19",
  "toml",
  "vd-artifact",
+ "vd-progress",
+]
+
+[[package]]
+name = "vd-fix-ai"
+version = "0.1.0"
+dependencies = [
+ "assert_cmd",
+ "clap",
+ "predicates",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.19",
+ "ureq",
  "vd-progress",
 ]
 
@@ -3953,6 +3983,8 @@ dependencies = [
  "toml",
  "vd-artifact",
  "vd-classify",
+ "vd-cli",
+ "vd-context",
  "vd-input",
  "vd-pipeline",
  "vd-progress",
@@ -4050,6 +4082,7 @@ dependencies = [
  "tonic-build",
  "vd-artifact",
  "vd-classify",
+ "vd-context",
  "vd-input",
  "vd-meeting",
  "vd-pipeline",
@@ -4098,6 +4131,8 @@ dependencies = [
  "thiserror 2.0.19",
  "toml",
  "vd-artifact",
+ "vd-cli",
+ "vd-context",
  "vd-srv",
  "zip 2.4.2",
 ]

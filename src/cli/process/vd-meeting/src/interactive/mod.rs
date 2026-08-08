@@ -75,7 +75,57 @@ pub fn show_wizard(
         }
     }
 
+    let mut inputs = inputs;
+    for context_dir in prompt_named_context(working_dir, &mut stdin_lock, &mut stdout)? {
+        inputs.push(InputSource {
+            role: InputRole::Context,
+            path: context_dir,
+            url: None,
+            participant: None,
+            purposes: Vec::new(),
+            subtitles: None,
+            provider: None,
+        });
+    }
+
     Ok((inputs, context_path))
+}
+
+/// Named-Context wizard step (ADR 0021) — mirrors `vd-audio`'s `prompt_context_choice`.
+/// Never shown when no Contexts exist yet; single-select from a numbered list otherwise.
+fn prompt_named_context<R: BufRead, W: Write>(
+    working_dir: Option<&std::path::Path>,
+    input: &mut R,
+    output: &mut W,
+) -> Result<Vec<PathBuf>, String> {
+    let root = working_dir
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let voxdecoder_dir = root.join(vd_artifact::paths::DEFAULT_PROJECT_DIR_NAME);
+
+    let contexts = vd_context::list(&voxdecoder_dir).map_err(|e| e.to_string())?;
+    if contexts.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let top_options = ["Skip", "Use default", "Choose..."];
+    let top_choice = match vd_cli::choose("Use a context?", &top_options, Some(0), input, output) {
+        Ok(n) => n,
+        Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => return Ok(Vec::new()),
+        Err(vd_cli::ChooseError::Invalid(s)) => return Err(format!("invalid choice: {s}")),
+    };
+    if top_choice != 2 {
+        return Ok(Vec::new());
+    }
+
+    let names: Vec<&str> = contexts.iter().map(|c| c.slug.as_str()).collect();
+    let picked = match vd_cli::choose("Which context?", &names, None, input, output) {
+        Ok(n) => n,
+        Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => return Ok(Vec::new()),
+        Err(vd_cli::ChooseError::Invalid(s)) => return Err(format!("invalid choice: {s}")),
+    };
+    Ok(vec![vd_context::contexts_root(&voxdecoder_dir).join(&contexts[picked].slug)])
 }
 
 /// Render a menu label; a guessed (unconfirmed) gender gets a trailing `?`.
@@ -232,7 +282,46 @@ fn collect_media_files(working_dir: Option<&std::path::Path>) -> Result<Vec<Path
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
     use vd_classify::is_media_file;
+
+    #[test]
+    fn prompt_named_context_no_contexts_returns_empty_without_prompting() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut input = Cursor::new("");
+        let mut output = Vec::new();
+        let got = prompt_named_context(Some(dir.path()), &mut input, &mut output).unwrap();
+        assert!(got.is_empty());
+        assert!(output.is_empty(), "must not print anything when there's nothing to choose");
+    }
+
+    #[test]
+    fn prompt_named_context_skip_returns_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let vd = dir.path().join(".voxdecoder");
+        let ctx_dir = vd.join("contexts").join("it");
+        std::fs::create_dir_all(&ctx_dir).unwrap();
+        vd_context::Manifest::new("it").write(&ctx_dir).unwrap();
+
+        let mut input = Cursor::new("1\n"); // "Skip"
+        let mut output = Vec::new();
+        let got = prompt_named_context(Some(dir.path()), &mut input, &mut output).unwrap();
+        assert!(got.is_empty());
+    }
+
+    #[test]
+    fn prompt_named_context_choose_returns_context_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let vd = dir.path().join(".voxdecoder");
+        let ctx_dir = vd.join("contexts").join("it");
+        std::fs::create_dir_all(&ctx_dir).unwrap();
+        vd_context::Manifest::new("it").write(&ctx_dir).unwrap();
+
+        let mut input = Cursor::new("3\n1\n"); // "Choose..." then the only entry
+        let mut output = Vec::new();
+        let got = prompt_named_context(Some(dir.path()), &mut input, &mut output).unwrap();
+        assert_eq!(got, vec![ctx_dir]);
+    }
 
     #[test]
     fn parse_edit_role_only() {

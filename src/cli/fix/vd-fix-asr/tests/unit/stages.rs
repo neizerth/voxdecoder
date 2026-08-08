@@ -303,31 +303,31 @@ mod merge_split_stage {
 
     #[test]
     fn splits_known_merged_word() {
-        let out = merge_split::stage().run("этотоже нормально", &ConfidencePolicy::default());
+        let out = merge_split::stage(Vec::new()).run("этотоже нормально", &ConfidencePolicy::default());
         assert_eq!(out.text, "это тоже нормально");
     }
 
     #[test]
     fn splits_and_restores_leading_case() {
-        let out = merge_split::stage().run("Этотоже", &ConfidencePolicy::default());
+        let out = merge_split::stage(Vec::new()).run("Этотоже", &ConfidencePolicy::default());
         assert_eq!(out.text, "Это тоже");
     }
 
     #[test]
     fn merges_known_word_pair() {
-        let out = merge_split::stage().run("этот дата сет большой", &ConfidencePolicy::default());
+        let out = merge_split::stage(Vec::new()).run("этот дата сет большой", &ConfidencePolicy::default());
         assert_eq!(out.text, "этот датасет большой");
     }
 
     #[test]
     fn does_not_merge_across_punctuation() {
-        let out = merge_split::stage().run("дата, сет", &ConfidencePolicy::default());
+        let out = merge_split::stage(Vec::new()).run("дата, сет", &ConfidencePolicy::default());
         assert_eq!(out.text, "дата, сет");
     }
 
     #[test]
     fn leaves_unrelated_text_alone() {
-        let out = merge_split::stage().run("привет, как дела", &ConfidencePolicy::default());
+        let out = merge_split::stage(Vec::new()).run("привет, как дела", &ConfidencePolicy::default());
         assert_eq!(out.text, "привет, как дела");
         assert!(out.hits.is_empty());
     }
@@ -336,19 +336,19 @@ mod merge_split_stage {
     fn dedupe_splits_duplicated_trailing_syllable_not_in_static_table() {
         // ADR 0020 Tier 0 #3 — real defect from an actual transcript, not a curated table
         // entry: the bundled dictionary confirms "отлично" is a real word, "отличноно" isn't.
-        let out = merge_split::stage().run("да, видно, отличноно", &ConfidencePolicy::default());
+        let out = merge_split::stage(Vec::new()).run("да, видно, отличноно", &ConfidencePolicy::default());
         assert_eq!(out.text, "да, видно, отлично");
     }
 
     #[test]
     fn dedupe_restores_leading_case() {
-        let out = merge_split::stage().run("Отличноно", &ConfidencePolicy::default());
+        let out = merge_split::stage(Vec::new()).run("Отличноно", &ConfidencePolicy::default());
         assert_eq!(out.text, "Отлично");
     }
 
     #[test]
     fn dedupe_does_not_touch_real_words() {
-        let out = merge_split::stage().run("отлично, привет", &ConfidencePolicy::default());
+        let out = merge_split::stage(Vec::new()).run("отлично, привет", &ConfidencePolicy::default());
         assert_eq!(out.text, "отлично, привет");
         assert!(out.hits.is_empty());
     }

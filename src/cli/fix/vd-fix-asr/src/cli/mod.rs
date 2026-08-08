@@ -47,7 +47,7 @@ enum RootCommand {
     about = "Repair ASR wording in a local text artifact",
     after_help = "Examples:\n  \
 vd-fix-asr run -i meeting.txt\n  \
-vd-fix-asr -i meeting.txt --context ./assets\n  \
+vd-fix-asr -i meeting.txt --materials ./assets\n  \
 vd-fix-asr -i meeting.txt --dry-run"
 )]
 pub struct RunCli {
@@ -68,8 +68,14 @@ pub struct RunCli {
     )]
     pub language: Option<String>,
     /// Project assets from `vd-assets` (default: nearest `.voxdecoder` if present). Repeatable.
-    #[arg(long = "context")]
+    /// `--context` is a deprecated alias (ADR 0021 — the flag name collided with the new
+    /// named-Context feature; this crate's own concept is "materials," see `context/materials.rs`).
+    #[arg(long = "materials", alias = "context", conflicts_with = "no_context")]
     pub context: Vec<PathBuf>,
+    /// Disable autodiscovery of `.voxdecoder` dictionaries/materials entirely
+    /// (ADR 0021) — no `--materials` and no autodiscovered ones either.
+    #[arg(long = "no-context", alias = "no-materials")]
+    pub no_context: bool,
     #[arg(long = "context-neighbors")]
     pub context_neighbors: Option<u32>,
     #[arg(long = "dry-run")]
@@ -232,6 +238,7 @@ fn validate_run(cli: RunCli) -> Result<RunArgs, CliError> {
         overwrite: cli.overwrite,
         language,
         context: cli.context,
+        no_context: cli.no_context,
         context_neighbors: cli.context_neighbors,
         dry_run: cli.dry_run,
         json: cli.json,

@@ -11,6 +11,7 @@ use serde_json::json;
 use crate::assets;
 use crate::client;
 use crate::config::{self, PlatformConfig};
+use crate::context;
 use crate::discover;
 use crate::doctor;
 use crate::error::Error;
@@ -110,6 +111,13 @@ enum Command_ {
     Assets {
         #[command(subcommand)]
         action: AssetsAction,
+    },
+    /// Named Context bundles — reusable dictionary / glossary / materials
+    /// sets (ADR 0021). Layer on top of the always-on autodiscovery
+    /// pipeline, not a replacement for it.
+    Context {
+        #[command(subcommand)]
+        action: ContextAction,
     },
     /// Platform config.
     Config {
@@ -220,6 +228,28 @@ enum AssetsAction {
     Install { name: String },
     Update { name: Option<String> },
     Remove { name: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum ContextAction {
+    /// Ingest files into a (new or existing) Context. Office/PDF/text route
+    /// through `vd-assets` convert; `*.dict.yaml`/`terms.yml` merge into the
+    /// Context's glossary; `.aff`/`.dic` pairs copy in as-is.
+    Add {
+        name: String,
+        #[arg(value_name = "FILE", required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Delete a Context and every file inside it (dictionaries, materials,
+    /// terms.yml, raw sources) — prompts for confirmation unless `--yes`.
+    Remove {
+        name: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long = "yes")]
+        yes: bool,
+    },
+    List,
+    Show { name: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -366,6 +396,12 @@ where
             SkillsAction::Inspect { id } => skills::inspect(&platform, &id, root.json),
             SkillsAction::Validate => skills::validate(&platform, root.json),
             SkillsAction::Status => skills::status(&platform, root.json),
+        },
+        Command_::Context { action } => match action {
+            ContextAction::Add { name, files } => context::add(&name, &files, root.json),
+            ContextAction::Remove { name, yes } => context::remove(&name, yes, root.json),
+            ContextAction::List => context::list(root.json),
+            ContextAction::Show { name } => context::show(&name, root.json),
         },
         Command_::Assets { action } => match action {
             AssetsAction::List => assets::list(&platform, root.json),

@@ -7,6 +7,7 @@ pub mod assets;
 pub mod client;
 pub mod cli;
 pub mod config;
+pub mod context;
 pub mod discover;
 pub mod doctor;
 pub mod error;

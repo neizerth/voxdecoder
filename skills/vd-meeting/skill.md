@@ -67,11 +67,15 @@ If both a file and a URL appear for the **same** input, ask which one to use (XO
      3. **2.0×** → `speed: 2.0`
      4. **2.2×** → `speed: 2.2`
    - Prefer 1× for quality (punctuation, rare words, meeting dialogue). Speedup trades quality for wall time.
-8. Confirm the assembled `inputs` + meeting model + alignment mode + speed with the user (include URLs, mix mode, any `subtitles` choices).
-9. **Artifact output location** (see section below) — **required** absolute `working_dir` / `output.dir` = conversation project folder. **Refuse** `execute: true` if unset or if it would land in the VoxDecoder checkout while the chat project is elsewhere.
-10. **Prior run / leftovers** (see section below) — if intermediates or meeting artifacts already exist next to the media **or** in the chosen output dir, ask overwrite vs continue **before** execute.
-11. Call `process_meeting` with `execute: true` only after confirmation. When using the default, **omit** `speed` (do not pass `2.0`). Pass `overwrite: true` only when the user chose a fresh reprocess. Always pass absolute `working_dir` (and `output.dir` when set). Pass `meeting.alignment.mode` when the duration prompt chose one.
-12. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
+8. **Local AI style-polish pass** (ADR 0020 Tier 2, on by default) — after meeting-merge, the Runtime runs one more pass locally through Ollama (currently `YandexGPT-5-Lite-8B`, no cloud, no data leaves the machine) that removes filler words and makes phrasing more natural, writing back into the final meeting transcript. Ask the user once, as a **numbered choice** (see **Choices UX**):
+   1. **Use it** (default) → omit `options.ai_clean_enabled` (or pass `true`)
+   2. **Skip it** (deterministic cleanup only, faster, more literal) → `options: { ai_clean_enabled: false }`
+   Name the model when asking. Skip this question if the user already said "no AI" / «без ИИ» / similar anywhere earlier in the conversation — just pass `ai_clean_enabled: false` directly.
+9. Confirm the assembled `inputs` + meeting model + alignment mode + speed with the user (include URLs, mix mode, any `subtitles` choices).
+10. **Artifact output location** (see section below) — **required** absolute `working_dir` / `output.dir` = conversation project folder. **Refuse** `execute: true` if unset or if it would land in the VoxDecoder checkout while the chat project is elsewhere.
+11. **Prior run / leftovers** (see section below) — if intermediates or meeting artifacts already exist next to the media **or** in the chosen output dir, ask overwrite vs continue **before** execute.
+12. Call `process_meeting` with `execute: true` only after confirmation. When using the default, **omit** `speed` (do not pass `2.0`). Pass `overwrite: true` only when the user chose a fresh reprocess. Always pass absolute `working_dir` (and `output.dir` when set). Pass `meeting.alignment.mode` when the duration prompt chose one.
+13. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
 
 ## Artifact output location
 
@@ -122,16 +126,20 @@ Whenever the user must pick among options (mix mode, duration alignment, speed, 
 
 ## Filename heuristics
 
-**Use the `classify_meeting_inputs` MCP tool to auto-classify path inputs** (ADR 0017 Decision H). Call it with the list of media file paths:
+**Use the `classify_meeting_inputs` MCP tool to auto-classify path inputs** (ADR 0017 Decision H). Call it with **every** attached path — media and non-media together; the tool separates them, you don't need to pre-filter by extension:
 
 ```
-classify_meeting_inputs paths=[meeting_mix.wav, alice.wav, ivan.m4a]
+classify_meeting_inputs paths=[meeting_mix.wav, alice.wav, ivan.m4a, agenda.pdf, glossary.docx]
 ```
 
-Returns `{ classified: [ { path, role, name, gender } ] }` — one per input, preserving order. Roles:
+Returns `{ classified: [ { path, role, name, gender } ], context_paths: [ "agenda.pdf", "glossary.docx" ] }`.
+
+`classified` has one entry per **media** input (audio/video extension only), preserving order. Roles:
 
 - **`room`** (alias: `merged`): shared mix / common room recording. Name contains keywords like `mix`, `merged`, `all`, `весь`, `общ`, etc.
 - **`participant`**: per-speaker track. Inferred from person names; original script/casing preserved (never transliterate Cyrillic → Latin).
+
+`context_paths` lists every attached file that **isn't** audio/video (PDF, DOCX, plain text, glossaries, slide notes, …) — the tool never guesses a `Room`/`Participant` role for these. Feed them straight into `role: context` inputs / `docs` (see **Context materials** below) without asking the user to re-confirm what's obviously not a recording.
 
 The tool's `name` is a single field used **as both** the `participant` id and (for Cyrillic sources) `meeting.participants.known[].name` — pass it through unchanged for those. For plain-ASCII sources (`alice.wav` → `name: "alice"`), the tool does **not** capitalize: use `name` as-is for `participant` id, but title-case it for the display `known[].name` (`alice` → `Alice`) unless the user's own prompt spelled it differently.
 
@@ -140,6 +148,8 @@ The tool's `name` is a single field used **as both** the `participant` id and (f
 **For URL-only inputs**, no basename → ask the user for `role` / `participant` / `gender` explicitly instead of guessing.
 
 **Context materials** (`role: context`): Documents and non-media for **vd-assets**. Prefer `inputs[].role: context` with `path`, **or** top-level MCP `docs: /path/to/folder`. Never set `url` on context inputs — Runtime rejects it. If user pastes notes in chat (no file): write to `./.voxdecoder/context/notes.md` and pass as `docs`. Do not put PDF/DOCX binary contents in chat.
+
+**Named Contexts** (ADR 0021): reusable dictionary/glossary bundles created ahead of time with `vdctl context add <name> <file>...`. If the user's request names one ("use my devops context", "с контекстом коучинг"), pass top-level MCP `context: ["<name>"]` (repeatable — multiple stack, each becomes its own `role: context` input). **`context` requires `working_dir`** (resolves against `<working_dir>/.voxdecoder/contexts/<name>`) — always pass `working_dir` when you pass `context`. Don't ask "which context?" unprompted if the request didn't imply one — just proceed without it. `context` and `docs`/`inputs[].role: context` combine, not exclusive.
 
 ## Participants beyond recorded tracks
 

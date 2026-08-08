@@ -237,6 +237,10 @@ pub enum Capability {
     Preprocess,
     Postprocess,
     ImportUrl,
+    /// Optional generative style-polish pass (ADR 0020 Tier 2) — off by default,
+    /// own capability/binary (`vd-fix-ai`), never in `default_job()`'s static
+    /// pipeline unless explicitly requested.
+    FixAi,
 }
 
 impl Capability {
@@ -255,6 +259,7 @@ impl Capability {
             Self::Preprocess => "preprocess",
             Self::Postprocess => "postprocess",
             Self::ImportUrl => "import-url",
+            Self::FixAi => "fix-ai",
         }
     }
 
@@ -271,7 +276,8 @@ impl Capability {
             | Self::FixDisfluency
             | Self::FixTerms
             | Self::FixLayout
-            | Self::FixOverlap => "transcript",
+            | Self::FixOverlap
+            | Self::FixAi => "transcript",
             Self::PrepareContext => "assets",
             Self::Diarize => "timeline",
             Self::MeetingMerge => "meeting",

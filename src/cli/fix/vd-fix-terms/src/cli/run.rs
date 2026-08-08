@@ -20,6 +20,7 @@ pub struct RunArgs {
     pub overwrite: bool,
     pub language: Option<Language>,
     pub terms: Vec<PathBuf>,
+    pub no_context: bool,
     pub shipping: bool,
     pub dry_run: bool,
     pub json: bool,
@@ -70,6 +71,7 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
             overwrite: args.overwrite,
             cli_in_place: args.in_place,
             terms: args.terms.clone(),
+            no_context: args.no_context,
             shipping: args.shipping,
         },
     )

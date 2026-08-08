@@ -153,12 +153,13 @@ fn plan_meeting_request(engine: &Engine, params: Option<&Value>) -> Result<Value
 /// `vd-mcp` as the `classify_meeting_inputs` MCP tool. No Engine/Job Store involved: this is
 /// a pure function call over `vd-classify`, not a Job.
 ///
-/// `params.paths: [String]` — candidate media file paths (same list a `vd-meeting
-/// --interactive` run or a Skill would show the user). Returns `{ "classified": [...] }`,
-/// one `vd_classify::ClassifiedInput` per input path, same order.
-///
-/// Scaffolding note: `vd_classify::classify_inputs` is a `todo!()` stub pending ADR 0017
-/// P1-B — this handler is wired end-to-end and needs no further change once that lands.
+/// `params.paths: [String]` — candidate file paths (same list a `vd-meeting --interactive`
+/// run or a Skill would show the user; may include non-media attachments). Returns
+/// `{ "classified": [...], "context_paths": [...] }` — `classified` has one
+/// `vd_classify::ClassifiedInput` per **media** input path (audio/video extension), same
+/// relative order; `context_paths` lists every non-media path (PDF/DOCX/text/glossary/…)
+/// that was **not** classified — those belong on `role: context` / `docs`, never guessed as
+/// `Room`/`Participant` (a stray attached PDF is not a recording).
 fn plan_classify_request(params: Option<&Value>) -> Result<Value, ErrorObject> {
     let params = params.ok_or_else(|| ErrorObject::invalid_params("params required"))?;
     let paths: Vec<std::path::PathBuf> = params
@@ -174,8 +175,9 @@ fn plan_classify_request(params: Option<&Value>) -> Result<Value, ErrorObject> {
         })
         .collect::<Result<_, _>>()?;
 
-    let classified = vd_classify::classify_inputs(&paths);
-    Ok(json!({ "classified": classified }))
+    let (media, context_paths) = vd_classify::partition_media(&paths);
+    let classified = vd_classify::classify_inputs(&media);
+    Ok(json!({ "classified": classified, "context_paths": context_paths }))
 }
 
 fn job_submit(engine: &Engine, params: Option<&Value>) -> Result<Value, ErrorObject> {

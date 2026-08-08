@@ -27,7 +27,7 @@ fn dry_run_default_json() {
         .clone();
     let v: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
     let steps = v["steps"].as_array().unwrap();
-    assert_eq!(steps.len(), 8);
+    assert_eq!(steps.len(), 9);
     assert_eq!(steps[0]["use"], "preprocess");
     assert_eq!(steps[0]["id"], "prepared");
     assert_eq!(steps[1]["use"], "transcribe");
@@ -36,6 +36,7 @@ fn dry_run_default_json() {
     assert_eq!(steps[3]["use"], "fix-casing");
     assert_eq!(steps[5]["use"], "fix-disfluency");
     assert_eq!(steps[7]["use"], "fix-layout");
+    assert_eq!(steps[8]["use"], "fix-ai");
     assert!(v["context"].get("docs").is_none() || v["context"]["docs"].is_null());
 }
 

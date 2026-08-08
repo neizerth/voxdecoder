@@ -53,10 +53,15 @@ Detect common URL shapes liberally:
 
 If both a file and a URL appear, ask which one to use (XOR InputSource).
 
+**Multiple attachments in one message:** classify each attached file by extension.
+
+- Audio/video (`.mp3 .wav .m4a .flac .ogg .mp4 .mov .mkv .webm`, …) → the media input (exactly one; if more than one qualifies, ask which).
+- Anything else (`.pdf .docx .doc .xlsx .txt .md .yaml .yml .csv`, slide decks, glossaries, …) → automatically folds into `docs` (see **Accompanying documents**) — do **not** ask a separate "any materials?" question when non-media files were already attached alongside the audio/video. Confirm briefly what was picked up as `docs` rather than re-asking.
+
 ## Workflow
 
 1. Confirm the **media** input with the user — **path or URL** (audio or video file, or online link).
-2. Ask about **accompanying documents / materials** (agendas, glossaries, name lists, PDFs, markdown, slides notes). These feed `vd-assets` via `prepare-context` and improve `fix-asr` / `fix-terms`.
+2. Ask about **accompanying documents / materials** (agendas, glossaries, name lists, PDFs, markdown, slides notes) — **unless** non-media files were already attached alongside the audio/video in the same message (see **Multiple attachments in one message** above), in which case those are already the answer; skip the question. These feed `vd-assets` via `prepare-context` and improve `fix-asr` / `fix-terms`.
    - Present as a **numbered choice list** (see **Choices UX**). Decline via client **Skip** — do not add a Skip item in the list.
    - If the user provides a folder or file of materials, pass it as `docs` on `process_audio` (absolute or Runtime-visible path).
    - If they Skip / there are no materials, omit `docs` (Runtime defaults to `.`).
@@ -69,12 +74,16 @@ If both a file and a URL appear, ask which one to use (XOR InputSource).
      3. **2.0×** → `speed: 2.0`
      4. **2.2×** → `speed: 2.2`
    - Prefer 1× for quality; speedup trades accuracy for wall time.
-4. **Prior run / leftovers** — if `*.prepared.*` / `*.fixed.txt` (or similar) already exist next to the media (or under `.voxdecoder/work/`), ask before execute (**Choices UX**):
+4. **Local AI style-polish pass** (ADR 0020 Tier 2, on by default) — after the deterministic `fix-*` stages, the Runtime runs one more pass locally through Ollama (currently `YandexGPT-5-Lite-8B`, no cloud, no data leaves the machine) that removes filler words and makes phrasing more natural, writing back into the same transcript file. Ask the user once, as a **numbered choice** (see **Choices UX**):
+   1. **Use it** (default) → omit `no_ai` / pass `no_ai: false`
+   2. **Skip it** (deterministic cleanup only, faster, more literal) → `no_ai: true`
+   Name the model when asking, so the user knows what's actually running. Skip this question if the user already said "no AI" / «без ИИ» / similar anywhere earlier in the conversation — just pass `no_ai: true` directly.
+5. **Prior run / leftovers** — if `*.prepared.*` / `*.fixed.txt` (or similar) already exist next to the media (or under `.voxdecoder/work/`), ask before execute (**Choices UX**):
    1. **Overwrite / reprocess from scratch** → `overwrite: true` (default when the user asked to re-run / «заново» / after bad quality)
    2. **Continue / reuse existing intermediates** → omit `overwrite` or `overwrite: false`
    Same choice if a Job fails with `output already exists` / `AlreadyExists`.
-5. Confirm run with a short summary that includes the **absolute output path**, plus numbered **Start / Cancel** (or equivalent). Call `process_audio` with `execute: true` only after they confirm. When using the default, **omit** `speed`. Pass `overwrite: true` only when chosen. Set `output_dir` to the conversation project root (see **Artifact output location**). On macOS you do not need to set `device` — the Runtime defaults to Metal.
-6. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
+6. Confirm run with a short summary that includes the **absolute output path**, plus numbered **Start / Cancel** (or equivalent). Call `process_audio` with `execute: true` only after they confirm. When using the default, **omit** `speed`. Pass `overwrite: true` only when chosen. Set `output_dir` to the conversation project root (see **Artifact output location**). On macOS you do not need to set `device` — the Runtime defaults to Metal.
+7. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
 
 ## Artifact output location
 
@@ -106,7 +115,7 @@ Whenever the user must pick among options (docs, speed, overwrite vs continue, c
 - One question block at a time when possible; avoid stacking unrelated free-form prompts.
 - For **cleanup strategies**, use AskUserQuestion **`multiSelect: true`** (see **Conservative transcript cleanup**). Next appears only after **≥1** option is selected. To decline cleanup / optional style, use the client **Skip** control — do **not** add a Skip / None option inside the question.
 
-## Accompanying documents (`docs`)
+## Accompanying documents (`docs`) and named Contexts (`context`)
 
 | User provides | MCP field | What happens |
 |---------------|-----------|--------------|
@@ -115,6 +124,8 @@ Whenever the user must pick among options (docs, speed, overwrite vs continue, c
 | Nothing | omit `docs` | Default docs root `.` |
 
 Tell the user briefly that materials improve name/term correction; do not block the Job if they decline.
+
+**Named Contexts** (ADR 0021): reusable dictionary/glossary bundles created ahead of time with `vdctl context add <name> <file>...` — the user doesn't have to hand you the same materials every session. If the user's request names one ("use my devops context", "с контекстом коучинг"), pass it as `context: ["<name>"]` (repeatable — multiple stack). **`context` requires `working_dir`** (it resolves against `<working_dir>/.voxdecoder/contexts/<name>`) — always pass `working_dir` when you pass `context`. If the request doesn't name one, don't guess — just proceed with `docs` / omit both; do not ask "which context?" unprompted unless the user's phrasing already implied they have one in mind. `context` and `docs` combine (not exclusive) — a `context` name plus an ad hoc `docs` folder both apply.
 
 ## Runtime Contract
 

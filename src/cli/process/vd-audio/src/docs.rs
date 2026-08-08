@@ -91,10 +91,20 @@ fn is_asset_source(path: &Path) -> bool {
     )
 }
 
+/// Default subfolder scanned for materials when `--docs` isn't given — never the working
+/// directory itself. Job outputs (`meeting.json`, `*.diarization.json`, `*.clean.md`, prior
+/// `.fixed.txt` siblings, …) land directly in the working dir / next to the source media;
+/// scanning that same directory for "glossary material" risked silently feeding a prior run's
+/// own output back in as context. A dedicated subfolder sidesteps the problem structurally —
+/// no filename-pattern exclusion list to invent or keep in sync with every future output shape.
+pub const DEFAULT_MATERIALS_SUBDIR: &str = "materials";
+
 /// Resolve which docs path (if any) to send with the Runtime request.
 ///
-/// - Explicit `--docs` file → always use.
-/// - Folder with ≤ [`DOCS_WARN_THRESHOLD`] sources → use (incl. implicit cwd).
+/// - Explicit `--docs` file or folder → always use, scanned as given (no subfolder).
+/// - No `--docs`: only `<working_dir>/materials/` is considered — never the working
+///   directory itself (see [`DEFAULT_MATERIALS_SUBDIR`]). Missing/absent → no docs.
+/// - Folder with ≤ [`DOCS_WARN_THRESHOLD`] sources → use.
 /// - Folder with more → ask (default **No**). Quiet / non-TTY: No unless `--docs` was explicit.
 pub fn resolve_docs_path<R: BufRead, W: Write>(
     cli_docs: Option<&PathBuf>,
@@ -106,10 +116,13 @@ pub fn resolve_docs_path<R: BufRead, W: Write>(
     let explicit = cli_docs.is_some();
     let candidate = match cli_docs {
         Some(p) => p.clone(),
-        None => working_dir
-            .map(Path::to_path_buf)
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_else(|| PathBuf::from(".")),
+        None => {
+            let root = working_dir
+                .map(Path::to_path_buf)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+            root.join(DEFAULT_MATERIALS_SUBDIR)
+        }
     };
 
     if candidate.is_file() {
@@ -188,8 +201,10 @@ mod tests {
     #[test]
     fn large_folder_default_no_on_blank() {
         let dir = TempDir::new().unwrap();
+        let materials = dir.path().join(DEFAULT_MATERIALS_SUBDIR);
+        fs::create_dir_all(&materials).unwrap();
         for i in 0..12 {
-            fs::write(dir.path().join(format!("f{i}.md")), "x").unwrap();
+            fs::write(materials.join(format!("f{i}.md")), "x").unwrap();
         }
         let mut input = Cursor::new("\n");
         let mut output = Vec::new();
@@ -201,11 +216,26 @@ mod tests {
     #[test]
     fn small_folder_used_silently() {
         let dir = TempDir::new().unwrap();
-        fs::write(dir.path().join("a.md"), "x").unwrap();
+        let materials = dir.path().join(DEFAULT_MATERIALS_SUBDIR);
+        fs::create_dir_all(&materials).unwrap();
+        fs::write(materials.join("a.md"), "x").unwrap();
         let mut input = Cursor::new("");
         let mut output = Vec::new();
         let got = resolve_docs_path(None, Some(dir.path()), false, &mut input, &mut output).unwrap();
-        assert_eq!(got.as_deref(), Some(dir.path()));
+        assert_eq!(got.as_deref(), Some(materials.as_path()));
+    }
+
+    #[test]
+    fn no_materials_subdir_means_no_docs() {
+        let dir = TempDir::new().unwrap();
+        // Files sitting directly in working_dir (e.g. prior job output: meeting.json,
+        // meeting.md) must never be auto-picked-up as materials.
+        fs::write(dir.path().join("meeting.json"), "{}").unwrap();
+        fs::write(dir.path().join("meeting.md"), "# transcript").unwrap();
+        let mut input = Cursor::new("");
+        let mut output = Vec::new();
+        let got = resolve_docs_path(None, Some(dir.path()), false, &mut input, &mut output).unwrap();
+        assert_eq!(got, None);
     }
 
     #[test]

@@ -89,8 +89,16 @@ pub fn build_job(resolved: &ResolvedMeeting, options: &BuildOptions) -> Result<J
     root.extend(merge_leafs.into_iter().map(Into::into));
 
     // ADR 0016: dedup whenever ≥2 text branches (cross-track bleed), not only when diarized.
-    if text_ids.len() >= 2 {
+    let last_merge_id = if text_ids.len() >= 2 {
         root.push(append_fix_overlap(resolved, options).into());
+        "meeting.deduped"
+    } else {
+        "meeting"
+    };
+
+    // ADR 0020 Tier 2: generative style-polish on the final merged transcript.
+    if options.ai_clean_enabled {
+        root.push(append_fix_ai(options, last_merge_id).into());
     }
 
     let context = if resolved.has_context {
@@ -142,19 +150,23 @@ pub fn build_job(resolved: &ResolvedMeeting, options: &BuildOptions) -> Result<J
         },
         continue_on_error: options.executor.continue_on_error,
         max_parallel: options.executor.max_parallel.or(Some(4)),
-        resources: default_meeting_resources(&options.executor.resources),
+        resources: default_meeting_resources(&options.executor.resources, options.ai_clean_enabled),
         steps: root,
     })
 }
 
 fn default_meeting_resources(
     explicit: &std::collections::BTreeMap<String, u32>,
+    ai_clean_enabled: bool,
 ) -> std::collections::BTreeMap<String, u32> {
     let mut resources = explicit.clone();
     #[cfg(target_os = "macos")]
     {
         // Parallel transcript branches share one Metal slot (Executor + srv Resource Manager).
         resources.entry("metal_gpu".into()).or_insert(1);
+    }
+    if ai_clean_enabled {
+        resources.entry("llm".into()).or_insert(1);
     }
     resources
 }
@@ -265,6 +277,25 @@ fn append_fix_overlap(resolved: &ResolvedMeeting, options: &BuildOptions) -> Ste
     step.inputs = vec!["meeting".into()];
     step.output = Some(output_path);
     step.options = overwrite_opt(options);
+    step
+}
+
+/// Generative style-polish pass (ADR 0020 Tier 2) on the final merged
+/// transcript — in the default meeting pipeline. `vd-fix-ai` redirects the
+/// chained JSON artifact to its `.md` sibling at execution time and writes a
+/// non-destructive `{stem}.ai.md` next to it; never touches meeting-merge's
+/// own JSON/markdown output.
+fn append_fix_ai(options: &BuildOptions, depends_on: &str) -> Step {
+    let mut step = Step::new(Capability::FixAi);
+    step.id = Some("meeting.ai".into());
+    step.inputs = vec![depends_on.into()];
+    step.resource = Some("llm".into());
+    let mut opts = overwrite_opt(options);
+    opts.insert(
+        "strategies".into(),
+        ArgValue::Strings(vec!["make-natural".into(), "remove-fillers".into()]),
+    );
+    step.options = opts;
     step
 }
 

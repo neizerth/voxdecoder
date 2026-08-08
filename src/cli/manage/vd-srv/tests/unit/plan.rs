@@ -33,6 +33,9 @@ fn resolves_path_and_file_uri_inputs() {
             subtitles: None,
             provider: None,
             docs: None,
+            context: Vec::new(),
+            ai_clean: None,
+            no_ai: false,
             output_dir: None,
             working_dir: None,
             continue_on_error: false,
@@ -62,6 +65,9 @@ fn resolves_path_and_file_uri_inputs() {
             subtitles: None,
             provider: None,
             docs: None,
+            context: Vec::new(),
+            ai_clean: None,
+            no_ai: false,
             output_dir: None,
             working_dir: None,
             continue_on_error: false,
@@ -91,6 +97,8 @@ fn resolves_artifact_input() {
         flash: false,
         speed: None,
         docs: None,
+        ai_clean: None,
+        ai_clean_enabled: true,
         output_dir: None,
         working_dir: None,
         continue_on_error: false,
@@ -128,6 +136,9 @@ fn resolves_artifact_input() {
             subtitles: None,
             provider: None,
             docs: None,
+            context: Vec::new(),
+            ai_clean: None,
+            no_ai: false,
             output_dir: None,
             working_dir: None,
             continue_on_error: false,
@@ -152,6 +163,9 @@ fn audio_plan_has_job_shape() {
         subtitles: None,
         provider: None,
         docs: None,
+        context: Vec::new(),
+        ai_clean: None,
+        no_ai: false,
         output_dir: None,
         working_dir: None,
         continue_on_error: false,
@@ -182,6 +196,9 @@ fn audio_plan_url_resolves_then_static_pipeline() {
         subtitles: Some("prefer".into()),
         provider: Some("stub".into()),
         docs: None,
+        context: Vec::new(),
+        ai_clean: None,
+        no_ai: false,
         output_dir: None,
         working_dir: None,
         continue_on_error: false,
@@ -208,6 +225,7 @@ fn meeting_plan_from_audio_convenience() {
         device: None,
         speed: None,
         docs: None,
+        context: Vec::new(),
         overwrite: false,
         document: None,
         meeting_yaml: None,
@@ -242,6 +260,7 @@ fn meeting_plan_from_inputs() {
         device: None,
         speed: None,
         docs: None,
+        context: Vec::new(),
         overwrite: false,
         document: None,
         meeting_yaml: None,
@@ -278,6 +297,7 @@ fn meeting_plan_url_resolves_without_import_url_step() {
         device: None,
         speed: None,
         docs: None,
+        context: Vec::new(),
         overwrite: false,
         document: None,
         meeting_yaml: None,
@@ -324,6 +344,7 @@ fn meeting_plan_docs_adds_context_prepare() {
         device: None,
         speed: None,
         docs: Some(docs),
+        context: Vec::new(),
         overwrite: false,
         document: None,
         meeting_yaml: None,
@@ -336,4 +357,156 @@ fn meeting_plan_docs_adds_context_prepare() {
         "docs should add prepare-context"
     );
     assert!(job.context.docs.is_some());
+}
+
+#[test]
+fn audio_plan_with_named_context_uses_context_dir_as_docs() {
+    let dir = TempDir::new().unwrap();
+    let work = dir.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    let ctx_dir = work.join(".voxdecoder").join("contexts").join("it");
+    fs::create_dir_all(&ctx_dir).unwrap();
+    fs::write(
+        ctx_dir.join("terms.yml"),
+        "version: 1\nentries:\n  - canonical: GitHub\n    variants: [гитхаб]\n",
+    )
+    .unwrap();
+
+    let job = plan_audio(
+        &AudioRequest {
+            audio: path_src("/tmp/audio.wav"),
+            engine: None,
+            model: None,
+            device: None,
+            flash: false,
+            speed: None,
+            subtitles: None,
+            provider: None,
+            docs: None,
+            context: vec!["it".to_string()],
+            ai_clean: None,
+            no_ai: false,
+            output_dir: None,
+            working_dir: Some(work.clone()),
+            continue_on_error: false,
+            overwrite: false,
+        },
+        dir.path(),
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(job.context.docs.as_deref(), Some(ctx_dir.as_path()));
+}
+
+#[test]
+fn audio_plan_with_named_context_requires_working_dir() {
+    let dir = TempDir::new().unwrap();
+    let err = plan_audio(
+        &AudioRequest {
+            audio: path_src("/tmp/audio.wav"),
+            engine: None,
+            model: None,
+            device: None,
+            flash: false,
+            speed: None,
+            subtitles: None,
+            provider: None,
+            docs: None,
+            context: vec!["it".to_string()],
+            ai_clean: None,
+            no_ai: false,
+            output_dir: None,
+            working_dir: None,
+            continue_on_error: false,
+            overwrite: false,
+        },
+        dir.path(),
+        None,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("working_dir"), "got: {err}");
+}
+
+#[test]
+fn audio_plan_with_unknown_named_context_errors_clearly() {
+    let dir = TempDir::new().unwrap();
+    let work = dir.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    let err = plan_audio(
+        &AudioRequest {
+            audio: path_src("/tmp/audio.wav"),
+            engine: None,
+            model: None,
+            device: None,
+            flash: false,
+            speed: None,
+            subtitles: None,
+            provider: None,
+            docs: None,
+            context: vec!["nope".to_string()],
+            ai_clean: None,
+            no_ai: false,
+            output_dir: None,
+            working_dir: Some(work),
+            continue_on_error: false,
+            overwrite: false,
+        },
+        dir.path(),
+        None,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("nope"), "got: {err}");
+}
+
+#[test]
+fn meeting_plan_with_named_context_adds_role_context_input() {
+    let dir = TempDir::new().unwrap();
+    let work = dir.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    let ctx_dir = work.join(".voxdecoder").join("contexts").join("it");
+    fs::create_dir_all(&ctx_dir).unwrap();
+    fs::write(
+        ctx_dir.join("terms.yml"),
+        "version: 1\nentries:\n  - canonical: GitHub\n    variants: [гитхаб]\n",
+    )
+    .unwrap();
+    let wav = work.join("room.wav");
+    fs::write(&wav, b"fake").unwrap();
+
+    let request = MeetingPlanRequest {
+        working_dir: Some(work.clone()),
+        inputs: vec![MeetingInput {
+            role: InputRole::Room,
+            path: Some(wav),
+            uri: None,
+            url: None,
+            artifact: None,
+            blob: None,
+            participant: None,
+            purposes: Vec::new(),
+            subtitles: None,
+            provider: None,
+        }],
+        meeting: Default::default(),
+        output: Default::default(),
+        audio: None,
+        options: Default::default(),
+        engine: None,
+        model: None,
+        device: None,
+        speed: None,
+        docs: None,
+        context: vec!["it".to_string()],
+        overwrite: false,
+        document: None,
+        meeting_yaml: None,
+    };
+    let job = plan_meeting(&request, dir.path(), None).unwrap();
+    assert!(
+        job.leaf_steps()
+            .iter()
+            .any(|s| s.r#use == Capability::PrepareContext),
+        "named context should add prepare-context"
+    );
 }

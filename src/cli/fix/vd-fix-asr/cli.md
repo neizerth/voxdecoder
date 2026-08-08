@@ -88,7 +88,7 @@ Does not:
 - translate
 - rewrite sentences for style
 - change segment boundaries / timestamps / speakers / ids / metadata
-- invent information unsupported by the transcript, neighbors, or `--context`
+- invent information unsupported by the transcript, neighbors, or `--materials`
 
 #### Guarantees
 
@@ -103,14 +103,14 @@ Does not:
 
 It **may** change words, but **only inside transcript text spans**.
 
-**Never invents information** that is not supported by the transcript, neighboring context, or supplied `--context` materials.
+**Never invents information** that is not supported by the transcript, neighboring context, or supplied `--materials`.
 
 #### Options
 
 | Argument | Short | Default | Description |
 |----------|-------|---------|-------------|
 | `--language` | `-l` | `ru` | Language mode: `ru` (shipping focus — Russian + English insertions); `en` reserved; `de`, `auto` reserved |
-| `--context` | — | nearest `.voxdecoder` if present | Project assets from `vd-assets`. **Repeatable**. Explicit paths replace the default. Do not pass raw Office/PDF |
+| `--materials` | — | nearest `.voxdecoder` if present | Project assets from `vd-assets`. **Repeatable**. Explicit paths replace the default. Do not pass raw Office/PDF |
 | `--context-neighbors` | — | `1` | How many neighboring segments to consider (0 = span only) |
 | `--dry-run` | — | — | Print resolved options and exit (no rewrite) |
 | `--json` | — | — | With `--dry-run`: machine-readable plan on stdout |
@@ -122,7 +122,7 @@ It **may** change words, but **only inside transcript text spans**.
 | `--dictionary` | — | — | Extra ASR-mistake dictionary file(s) (`terms.yml`-shaped). **Repeatable**, highest-priority layer |
 | `--project` | — | — | Project dir providing `.voxdecoder/asr-dictionary.yml` (below `--dictionary`) |
 
-Prefer prepared assets from [`vd-assets`](../../process/vd-assets/). Default: nearest **`.voxdecoder/`** (walk up from the input). Override with `--context`, `$VD_PROJECT_DIR`, or `VD_PROJECT_DIR=` in `.voxdecoder/env` / `.env`. The assets directory is the unit: Markdown → recognition context; `terms.yml` → vocabulary hints. Not canonical term locking (`vd-fix-terms`).
+Prefer prepared assets from [`vd-assets`](../../process/vd-assets/). Default: nearest **`.voxdecoder/`** (walk up from the input). Override with `--materials`, `$VD_PROJECT_DIR`, or `VD_PROJECT_DIR=` in `.voxdecoder/env` / `.env`. The assets directory is the unit: Markdown → recognition context; `terms.yml` → vocabulary hints. Not canonical term locking (`vd-fix-terms`).
 
 #### Confidence & dictionaries (ADR 0010)
 
@@ -135,7 +135,7 @@ project        — {--project}/.voxdecoder/asr-dictionary.yml, if present
 user           — --dictionary PATH (repeatable)
 ```
 
-Meeting docs / `--context` feed fuzzy Stage 6 via materials (not a static word list). Residual mishears: project glossary or later AI cleanup.
+Meeting docs / `--materials` feed fuzzy Stage 6 via materials (not a static word list). Residual mishears: project glossary or later AI cleanup.
 
 Dictionary file shape (same `terms.yml` format as [`vd-assets`](../../process/vd-assets/) / `vd-fix-terms`):
 
@@ -176,8 +176,8 @@ vd-fix-asr run -i meeting.srt -d ./cleaned/
 vd-fix-asr run -i meeting.txt --in-place
 vd-fix-asr run -i meeting.txt
 # → uses ./.voxdecoder when present
-vd-fix-asr run -i meeting.txt --context /other/assets
-vd-fix-asr run -i meeting.txt --context /other/assets --context-neighbors 2
+vd-fix-asr run -i meeting.txt --materials /other/assets
+vd-fix-asr run -i meeting.txt --materials /other/assets --context-neighbors 2
 vd-fix-asr run -i meeting.txt --language ru --progress=json
 vd-fix-asr run -i meeting.txt --dry-run
 vd-fix-asr run -i meeting.txt --dry-run --json

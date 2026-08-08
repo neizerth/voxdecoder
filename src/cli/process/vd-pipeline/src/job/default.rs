@@ -24,6 +24,32 @@ pub struct DefaultJobArgs {
     pub working_dir: Option<PathBuf>,
     pub continue_on_error: bool,
     pub overwrite: bool,
+    /// Generative style-polish pass (ADR 0020 Tier 2) — in the default
+    /// pipeline. `None` runs it with the default strategies/model; `Some`
+    /// overrides strategies/model/host. Ignored entirely when
+    /// `ai_clean_enabled` is `false`.
+    pub ai_clean: Option<AiCleanArgs>,
+    /// On by default. `--no-ai` (vd-audio) / equivalent flag turns this off,
+    /// dropping the `fix-ai` step from the pipeline entirely.
+    pub ai_clean_enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct AiCleanArgs {
+    /// At least one required (ADR 0011: "select at least one ... or Skip").
+    pub strategies: Vec<String>,
+    pub model: Option<String>,
+    pub host: Option<String>,
+}
+
+impl Default for AiCleanArgs {
+    fn default() -> Self {
+        Self {
+            strategies: vec!["make-natural".into(), "remove-fillers".into()],
+            model: None,
+            host: None,
+        }
+    }
 }
 
 /// True when the path looks like a video container (preprocess should extract audio).
@@ -152,6 +178,31 @@ pub fn default_job(args: &DefaultJobArgs) -> Job {
         .into(),
     );
 
+    let mut resources = BTreeMap::new();
+    if args.ai_clean_enabled {
+        let ai = args.ai_clean.clone().unwrap_or_default();
+        let mut options = overwrite_opts(args.overwrite);
+        options.insert(
+            "strategies".into(),
+            ArgValue::Strings(ai.strategies.clone()),
+        );
+        if let Some(model) = &ai.model {
+            options.insert("model".into(), ArgValue::String(model.clone()));
+        }
+        if let Some(host) = &ai.host {
+            options.insert("host".into(), ArgValue::String(host.clone()));
+        }
+        steps.push(
+            Step {
+                options,
+                resource: Some("llm".into()),
+                ..Step::new(Capability::FixAi)
+            }
+            .into(),
+        );
+        resources.insert("llm".into(), 1);
+    }
+
     Job {
         version: 1,
         id: None,
@@ -169,7 +220,7 @@ pub fn default_job(args: &DefaultJobArgs) -> Job {
         },
         continue_on_error: args.continue_on_error,
         max_parallel: None,
-        resources: BTreeMap::new(),
+        resources,
         steps,
     }
 }

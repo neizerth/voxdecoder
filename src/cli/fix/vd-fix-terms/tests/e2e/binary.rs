@@ -116,6 +116,48 @@ fn defaults_terms_to_dot_voxdecoder() {
 }
 
 #[test]
+fn no_context_suppresses_autodiscovered_terms() {
+    let dir = TempDir::new().unwrap();
+    let input = dir.path().join("meeting.txt");
+    fs::write(&input, "hello").unwrap();
+    let assets = dir.path().join(".voxdecoder");
+    fs::create_dir(&assets).unwrap();
+    fs::write(assets.join("terms.yml"), "version: 1\nentries: []\nforms: []\n").unwrap();
+    let cfg = dir.path().join("config.toml");
+
+    let mut cmd = bin();
+    with_isolation(&mut cmd, &cfg);
+    cmd.args(["run", "-i"])
+        .arg(&input)
+        .arg("--no-context")
+        .arg("--dry-run")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(".voxdecoder").not());
+}
+
+#[test]
+fn no_context_and_terms_are_mutually_exclusive() {
+    let dir = TempDir::new().unwrap();
+    let input = dir.path().join("meeting.txt");
+    fs::write(&input, "hello").unwrap();
+    let terms = dir.path().join("terms.yml");
+    fs::write(&terms, "version: 1\nentries: []\nforms: []\n").unwrap();
+    let cfg = dir.path().join("config.toml");
+
+    let mut cmd = bin();
+    with_isolation(&mut cmd, &cfg);
+    cmd.args(["run", "-i"])
+        .arg(&input)
+        .arg("--terms")
+        .arg(&terms)
+        .arg("--no-context")
+        .arg("--dry-run")
+        .assert()
+        .failure();
+}
+
+#[test]
 fn dry_run_json() {
     let dir = TempDir::new().unwrap();
     let input = dir.path().join("meeting.txt");

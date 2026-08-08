@@ -28,6 +28,7 @@ impl Binder for SubprocessBinder {
             Capability::Preprocess => run_preprocess(req),
             Capability::Postprocess => run_postprocess(req),
             Capability::ImportUrl => run_import_url(req),
+            Capability::FixAi => run_fix_ai(req),
         }
     }
 }
@@ -243,6 +244,34 @@ fn same_output_as_input(out: &Path, input: &Path) -> bool {
     match (out.canonicalize(), input.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
+    }
+}
+
+/// Same as [`reuse_existing`] but against an explicit input path rather than
+/// `req.input` — needed when the effective input was redirected (e.g.
+/// `vd-fix-ai` on a meeting's JSON artifact redirects to its `.md` sibling).
+fn reuse_existing_for_input(
+    req: &InvokeRequest,
+    primary: &Path,
+    input: &Path,
+) -> Option<InvokeResult> {
+    if !primary.is_file() || explicit_overwrite(req) || same_output_as_input(primary, input) {
+        return None;
+    }
+    Some(InvokeResult {
+        primary_output: primary.to_path_buf(),
+        outputs: BTreeMap::new(),
+    })
+}
+
+/// Same as [`want_overwrite`] but against an explicit input path.
+fn want_overwrite_for_input(req: &InvokeRequest, out: &Path, input: &Path) -> bool {
+    explicit_overwrite(req) || same_output_as_input(out, input)
+}
+
+fn push_overwrite_for_input(args: &mut Vec<String>, req: &InvokeRequest, out: &Path, input: &Path) {
+    if want_overwrite_for_input(req, out, input) {
+        args.push("--overwrite".into());
     }
 }
 
@@ -1290,29 +1319,37 @@ fn sort_turns_chronologically(
     mix_turns: &[crate::meeting_artifact::MeetingTurn],
 ) {
     const ANCHOR_MARGIN: f64 = 0.10;
-    let fracs: Vec<Option<f64>> = turns
+    // Anchor to the shared room-mix clock whenever possible: independent
+    // per-track ASR timestamps (`start_sec`) can drift between two separately
+    // recorded speaker tracks, so comparing them directly misorders turns
+    // that both actually belong to the same (or a chronologically ordered)
+    // mix window. `start_sec` is only the fallback for turns the mix track
+    // never covered.
+    let anchors: Vec<Option<(usize, f64)>> = turns
         .iter()
-        .map(|t| mix_anchor_frac(t, mix_turns))
+        .map(|t| mix_anchor(t, mix_turns))
         .collect();
     let mut idx: Vec<usize> = (0..turns.len()).collect();
     idx.sort_by(|&i, &j| {
         let a = &turns[i];
         let b = &turns[j];
-        match a
-            .start_sec
-            .partial_cmp(&b.start_sec)
-            .unwrap_or(std::cmp::Ordering::Equal)
-        {
-            std::cmp::Ordering::Equal => {}
-            other => return other,
-        }
-        let fa = fracs[i];
-        let fb = fracs[j];
-        match (fa, fb) {
-            (Some(x), Some(y)) if (x - y).abs() > ANCHOR_MARGIN => {
-                return x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal);
-            }
-            _ => {}
+        match (anchors[i], anchors[j]) {
+            (Some((wi, fi)), Some((wj, fj))) => match wi.cmp(&wj) {
+                std::cmp::Ordering::Equal => {
+                    if (fi - fj).abs() > ANCHOR_MARGIN {
+                        return fi.partial_cmp(&fj).unwrap_or(std::cmp::Ordering::Equal);
+                    }
+                }
+                other => return other,
+            },
+            _ => match a
+                .start_sec
+                .partial_cmp(&b.start_sec)
+                .unwrap_or(std::cmp::Ordering::Equal)
+            {
+                std::cmp::Ordering::Equal => {}
+                other => return other,
+            },
         }
         // Same window / close anchors: longer utterance first (Q before short A).
         match b.text.chars().count().cmp(&a.text.chars().count()) {
@@ -1326,21 +1363,24 @@ fn sort_turns_chronologically(
     }
 }
 
-/// Fraction `[0, 1]` along the overlapping mix text where `turn` best matches.
+/// `(mix_window_index, fraction[0,1])` where `turn` best matches the room mix.
 ///
-/// Uses the **earliest** strong substring hit (not the longest late echo). ASR
-/// chunks often repeat a closing phrase; anchoring on the late copy would put
-/// a short reply before the coach question that actually precedes it.
-fn mix_anchor_frac(
+/// The window index is the shared-clock anchor (mix turns are already in
+/// chronological order); the fraction only orders turns *within* the same
+/// window. Uses the **earliest** strong substring hit (not the longest late
+/// echo) — ASR chunks often repeat a closing phrase, and anchoring on the
+/// late copy would put a short reply before the coach question that actually
+/// precedes it.
+fn mix_anchor(
     turn: &crate::meeting_artifact::MeetingTurn,
     mix_turns: &[crate::meeting_artifact::MeetingTurn],
-) -> Option<f64> {
+) -> Option<(usize, f64)> {
     let needle = normalize_compare(&turn.text);
     if needle.chars().count() < 4 {
         return None;
     }
-    let mut best: Option<(usize, usize)> = None; // (char_idx, hay_len)
-    for mix in mix_turns {
+    let mut best: Option<(usize, usize, usize)> = None; // (window_idx, char_idx, hay_len)
+    for (wi, mix) in mix_turns.iter().enumerate() {
         let time_overlap = turn.start_sec < mix.end_sec && mix.start_sec < turn.end_sec;
         let same_window = (turn.start_sec - mix.start_sec).abs() < 0.05
             && (turn.end_sec - mix.end_sec).abs() < 0.05;
@@ -1355,15 +1395,15 @@ fn mix_anchor_frac(
             let hay_len = hay.chars().count().max(1);
             let better = match best {
                 None => true,
-                Some((prev_idx, _)) => idx < prev_idx,
+                Some((_, prev_idx, _)) => idx < prev_idx,
             };
             if better {
-                best = Some((idx, hay_len));
+                best = Some((wi, idx, hay_len));
             }
         }
     }
-    let (idx, hay_len) = best?;
-    Some(((idx as f64) / (hay_len as f64)).clamp(0.0, 1.0))
+    let (wi, idx, hay_len) = best?;
+    Some((wi, ((idx as f64) / (hay_len as f64)).clamp(0.0, 1.0)))
 }
 
 /// Earliest index in `hay` of any sufficiently long substring of `needle`.
@@ -1718,7 +1758,7 @@ fn run_fix(req: &InvokeRequest, bin_name: &str) -> Result<InvokeResult, ExecErro
     }
     if bin_name == "vd-fix-asr" {
         if let Some(ctx) = &req.context_assets {
-            args.push("--context".into());
+            args.push("--materials".into());
             args.push(ctx.display().to_string());
         }
     }
@@ -1743,6 +1783,77 @@ fn run_fix(req: &InvokeRequest, bin_name: &str) -> Result<InvokeResult, ExecErro
     run_cmd(&bin, &args, req, Some(&primary))?;
     Ok(InvokeResult {
         primary_output: primary,
+        outputs: BTreeMap::new(),
+    })
+}
+
+/// In place, same as every other `fix-*` stage's chaining convention — writes
+/// back to the same file it read (`reuse_existing`/`push_overwrite` already
+/// force `--overwrite` whenever output == input, ADR 0020 Tier 2 update).
+fn fix_ai_output_path(req: &InvokeRequest, input: &Path) -> PathBuf {
+    if let Some(o) = &req.output {
+        return o.clone();
+    }
+    input.to_path_buf()
+}
+
+/// Meeting-merge artifacts chain as JSON (the DAG's tracked artifact), but
+/// `vd-fix-ai` needs the human-readable markdown to prompt against. When the
+/// resolved input is a `{stem}.json` meeting artifact with a `{stem}.md`
+/// sibling (always true post meeting-merge), redirect to the markdown.
+fn resolve_fix_ai_input(path: &Path) -> PathBuf {
+    if path.extension().and_then(|e| e.to_str()) == Some("json") {
+        let sibling = path.with_extension("md");
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Generative style-polish pass (ADR 0020 Tier 2) — in the default pipeline
+/// for both single-audio and meeting jobs, appended after the deterministic
+/// `fix-*` stages / meeting-merge. Writes in place, same file, same as every
+/// other `fix-*` stage. `options.strategies` (repeatable `ArgValue::Strings`)
+/// must be non-empty for `vd-fix-ai` itself to accept the run;
+/// `options.model` / `options.host` are passed through when set.
+fn run_fix_ai(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
+    let bin = find_bin("vd-fix-ai")?;
+    let input = resolve_fix_ai_input(&req.input);
+    let output = fix_ai_output_path(req, &input);
+    if let Some(reused) = reuse_existing_for_input(req, &output, &input) {
+        return Ok(reused);
+    }
+    let mut args = vec![
+        "run".into(),
+        "-i".into(),
+        input.display().to_string(),
+        "-q".into(),
+        "-o".into(),
+        output.display().to_string(),
+    ];
+    push_overwrite_for_input(&mut args, req, &output, &input);
+    if let Some(lang) = req.options.get("language").and_then(ArgValue::as_string) {
+        args.push("-l".into());
+        args.push(lang);
+    }
+    if let Some(ArgValue::Strings(strategies)) = req.options.get("strategies") {
+        for s in strategies {
+            args.push("--strategy".into());
+            args.push(s.clone());
+        }
+    }
+    if let Some(model) = req.options.get("model").and_then(ArgValue::as_string) {
+        args.push("--model".into());
+        args.push(model);
+    }
+    if let Some(host) = req.options.get("host").and_then(ArgValue::as_string) {
+        args.push("--host".into());
+        args.push(host);
+    }
+    run_cmd(&bin, &args, req, Some(&output))?;
+    Ok(InvokeResult {
+        primary_output: output,
         outputs: BTreeMap::new(),
     })
 }
@@ -2048,6 +2159,43 @@ mod tests {
     }
 
     #[test]
+    fn sort_turns_survives_cross_track_clock_drift() {
+        // Two independently recorded tracks drift relative to each other: the
+        // mix content clearly says Владимир's line comes first, but his raw
+        // per-track start_sec is *later* than Николай's due to drift. Sorting
+        // by raw start_sec alone would misorder; the shared mix-window anchor
+        // must win.
+        let mix = vec![crate::meeting_artifact::MeetingTurn {
+            speaker: "room".into(),
+            start_sec: 0.0,
+            end_sec: 20.0,
+            text: "Первый пункт повестки закрыт. Переходим ко второму пункту повестки."
+                .into(),
+        }];
+        let mut turns = vec![
+            crate::meeting_artifact::MeetingTurn {
+                speaker: "Николай".into(),
+                start_sec: 3.0, // drifted earlier than Владимир despite being later content
+                end_sec: 20.0,
+                text: "Переходим ко второму пункту повестки.".into(),
+            },
+            crate::meeting_artifact::MeetingTurn {
+                speaker: "Владимир".into(),
+                start_sec: 5.0,
+                end_sec: 20.0,
+                text: "Первый пункт повестки закрыт.".into(),
+            },
+        ];
+        sort_turns_chronologically(&mut turns, &mix);
+        assert_eq!(
+            turns[0].speaker, "Владимир",
+            "mix-window anchor should override drifted raw start_sec; got {:?}",
+            turns.iter().map(|t| t.speaker.as_str()).collect::<Vec<_>>()
+        );
+        assert_eq!(turns[1].speaker, "Николай");
+    }
+
+    #[test]
     fn sort_turns_real_coaching_20s_window() {
         // Exact strings from job-18c9016e8409c358-736a meeting artifact / room segments.
         let mix = vec![crate::meeting_artifact::MeetingTurn {
@@ -2072,8 +2220,8 @@ mod tests {
                     .into(),
             },
         ];
-        let fv = mix_anchor_frac(&turns[0], &mix);
-        let fn_ = mix_anchor_frac(&turns[1], &mix);
+        let fv = mix_anchor(&turns[0], &mix);
+        let fn_ = mix_anchor(&turns[1], &mix);
         sort_turns_chronologically(&mut turns, &mix);
         assert_eq!(
             turns[0].speaker, "Николай",

@@ -4,7 +4,7 @@
 //!
 //! Split has two paths, both `Certain` confidence: the curated static table
 //! (exact known ASR artifacts) checked first, then a general fallback —
-//! [`crate::asr::ru_dictionary::dedupe_trailing_repeat`] — that strips a
+//! [`crate::asr::ru_dictionary::dedupe_trailing_repeat_with_context`] — that strips a
 //! duplicated trailing fragment and accepts the result only if the bundled
 //! Russian dictionary confirms it's a real word. This generalizes what used
 //! to be single hardcoded entries into a rule that catches the same *shape*
@@ -13,6 +13,8 @@
 //! for compounds/loanwords than a "is this de-duplication a real word"
 //! check is for the split direction (see ADR 0020's own note on this).
 //! Fuzzy / context-driven correction stays in Stage 6 (dictionary).
+
+use std::path::PathBuf;
 
 use super::token::tokenize;
 use super::RuleStage;
@@ -47,7 +49,7 @@ fn hit(category: RuleCategory, rule_id: &'static str, before: String, after: Str
     }
 }
 
-fn apply_split(input: &str) -> (String, Vec<RuleHit>) {
+fn apply_split(input: &str, context_dirs: &[PathBuf]) -> (String, Vec<RuleHit>) {
     let mut out = String::with_capacity(input.len());
     let mut hits = Vec::new();
     for tok in tokenize(input) {
@@ -64,7 +66,9 @@ fn apply_split(input: &str) -> (String, Vec<RuleHit>) {
                 out.push_str(&restored);
                 continue;
             }
-            if let Some(candidate) = crate::asr::ru_dictionary::dedupe_trailing_repeat(&lower) {
+            if let Some(candidate) =
+                crate::asr::ru_dictionary::dedupe_trailing_repeat_with_context(&lower, context_dirs)
+            {
                 let restored = restore_leading_case(tok.text, &candidate);
                 hits.push(hit(
                     RuleCategory::Split,
@@ -127,13 +131,17 @@ fn apply_merge(input: &str) -> (String, Vec<RuleHit>) {
     (out, hits)
 }
 
-struct SplitRule;
+struct SplitRule {
+    /// `--materials`/`--context` paths (ADR 0021) — when one is a Context directory, its
+    /// own `dictionaries/` subdir takes priority over the global `.voxdecoder/dictionaries/`.
+    context_dirs: Vec<PathBuf>,
+}
 impl Rule for SplitRule {
     fn category(&self) -> RuleCategory {
         RuleCategory::Split
     }
     fn apply(&self, input: &str) -> (String, Vec<RuleHit>) {
-        apply_split(input)
+        apply_split(input, &self.context_dirs)
     }
 }
 
@@ -147,12 +155,12 @@ impl Rule for MergeRule {
     }
 }
 
-pub fn stage() -> RuleStage {
+pub fn stage(context_dirs: Vec<PathBuf>) -> RuleStage {
     // Split first: a merged-then-split round trip never happens with today's
     // tiny curated tables, but running split before merge keeps the pipeline
     // deterministic if that ever changes.
     RuleStage::new(
         StageId::MergeSplit,
-        vec![Box::new(SplitRule), Box::new(MergeRule)],
+        vec![Box::new(SplitRule { context_dirs }), Box::new(MergeRule)],
     )
 }

@@ -191,7 +191,8 @@ fn preview_input(step: &Step, job: &Job, working_dir: &Path) -> Result<Option<Pa
         | Capability::FixOverlap
         | Capability::MeetingMerge
         | Capability::Postprocess
-        | Capability::ImportUrl => Ok(None),
+        | Capability::ImportUrl
+        | Capability::FixAi => Ok(None),
     }
 }
 
@@ -503,7 +504,8 @@ pub fn exec_input(
         | Capability::FixLayout
         | Capability::FixOverlap
         | Capability::MeetingMerge
-        | Capability::Postprocess => prev.cloned().ok_or_else(|| {
+        | Capability::Postprocess
+        | Capability::FixAi => prev.cloned().ok_or_else(|| {
             JobError::Usage(format!(
                 "{} needs inputs or a previous step output",
                 step.r#use.as_str()

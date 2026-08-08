@@ -3,7 +3,7 @@
 //! See [TRANSPORT.md](../../TRANSPORT.md).
 
 mod client;
-mod dispatch;
+pub mod dispatch;
 pub mod grpc;
 pub mod http;
 pub mod openapi;

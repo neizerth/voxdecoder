@@ -7,9 +7,9 @@ use vd_audio::{
     build_audio_request, build_meeting_request, cancel_job, cancel_status_lines,
     classify_and_confirm_inputs, collect_media_files, decide, job_events, job_status,
     job_table_rows, latest_active_job_id, list_artifacts, list_jobs, parse_duration_secs,
-    poll_job, prompt_additional_participants, prompt_alignment_mode, prompt_for_decision,
-    prune_jobs, resolve_docs_path, resolve_overwrite, submit_request, AudioError, Decision,
-    MediaRef,
+    poll_job, prompt_additional_participants, prompt_alignment_mode, prompt_context_choice,
+    prompt_for_decision, prune_jobs, resolve_context_docs, resolve_docs_path, resolve_overwrite,
+    submit_request, AudioError, Decision, MediaRef,
 };
 use vd_progress::{Progress, ProgressMode};
 
@@ -145,14 +145,25 @@ fn run_audio(
     output: &mut impl Write,
 ) -> Result<(), AudioError> {
     let overwrite = resolve_overwrite_for(cli, files, working_dir, input, output)?;
-    let docs = resolve_docs_path(
-        cli.docs.as_ref(),
-        working_dir.map(|p| p.as_path()),
-        cli.quiet,
-        input,
-        output,
-    )
-    .map_err(AudioError::Usage)?;
+    let effective_context = if cli.context.is_empty() {
+        prompt_context_choice(working_dir.map(|p| p.as_path()), cli.quiet, input, output)
+            .map_err(AudioError::Usage)?
+    } else {
+        cli.context.clone()
+    };
+    let docs = if effective_context.is_empty() {
+        resolve_docs_path(
+            cli.docs.as_ref(),
+            working_dir.map(|p| p.as_path()),
+            cli.quiet,
+            input,
+            output,
+        )
+        .map_err(AudioError::Usage)?
+    } else {
+        resolve_context_docs(&effective_context, cli.docs.as_ref(), working_dir.map(|p| p.as_path()))
+            .map_err(AudioError::Usage)?
+    };
     let request = build_audio_request(
         &files[0],
         cli.asr.as_deref(),
@@ -162,6 +173,7 @@ fn run_audio(
         cli.output_dir.as_ref(),
         working_dir,
         overwrite,
+        cli.no_ai,
     );
     submit_and_report(cli, endpoint, "plan.audio", "audio", request)
 }
@@ -199,14 +211,25 @@ fn run_meeting(
     let alignment_mode = prompt_alignment_mode(&inputs_vec, input, output)
         .map_err(AudioError::Usage)?;
     let overwrite = resolve_overwrite_for(cli, files, working_dir, input, output)?;
-    let docs = resolve_docs_path(
-        cli.docs.as_ref(),
-        working_dir.map(|p| p.as_path()),
-        cli.quiet,
-        input,
-        output,
-    )
-    .map_err(AudioError::Usage)?;
+    let effective_context = if cli.context.is_empty() {
+        prompt_context_choice(working_dir.map(|p| p.as_path()), cli.quiet, input, output)
+            .map_err(AudioError::Usage)?
+    } else {
+        cli.context.clone()
+    };
+    let docs = if effective_context.is_empty() {
+        resolve_docs_path(
+            cli.docs.as_ref(),
+            working_dir.map(|p| p.as_path()),
+            cli.quiet,
+            input,
+            output,
+        )
+        .map_err(AudioError::Usage)?
+    } else {
+        resolve_context_docs(&effective_context, cli.docs.as_ref(), working_dir.map(|p| p.as_path()))
+            .map_err(AudioError::Usage)?
+    };
     let request = build_meeting_request(
         inputs_vec,
         cli.asr.as_deref(),
@@ -216,6 +239,7 @@ fn run_meeting(
         cli.output_dir.as_ref(),
         working_dir,
         overwrite,
+        cli.no_ai,
         extra_participants.as_ref(),
         alignment_mode.map(|m| m.as_str()),
     );
@@ -232,14 +256,25 @@ fn run_batch(
 ) -> Result<(), AudioError> {
     // One leftovers decision for the whole batch.
     let overwrite = resolve_overwrite_for(cli, files, working_dir, input, output)?;
-    let docs = resolve_docs_path(
-        cli.docs.as_ref(),
-        working_dir.map(|p| p.as_path()),
-        cli.quiet,
-        input,
-        output,
-    )
-    .map_err(AudioError::Usage)?;
+    let effective_context = if cli.context.is_empty() {
+        prompt_context_choice(working_dir.map(|p| p.as_path()), cli.quiet, input, output)
+            .map_err(AudioError::Usage)?
+    } else {
+        cli.context.clone()
+    };
+    let docs = if effective_context.is_empty() {
+        resolve_docs_path(
+            cli.docs.as_ref(),
+            working_dir.map(|p| p.as_path()),
+            cli.quiet,
+            input,
+            output,
+        )
+        .map_err(AudioError::Usage)?
+    } else {
+        resolve_context_docs(&effective_context, cli.docs.as_ref(), working_dir.map(|p| p.as_path()))
+            .map_err(AudioError::Usage)?
+    };
     for media in files {
         let request = build_audio_request(
             media,
@@ -250,6 +285,7 @@ fn run_batch(
             cli.output_dir.as_ref(),
             working_dir,
             overwrite,
+            cli.no_ai,
         );
         submit_and_report(cli, endpoint, "plan.audio", "audio", request)?;
     }

@@ -18,7 +18,7 @@ pub fn list() -> Vec<Value> {
         ),
         tool(
             "classify_meeting_inputs",
-            "Propose role (room/mix vs participant), name, and gender for a list of candidate meeting input files, from filename heuristics (ADR 0017). Present the result to the user for confirmation/edit — never apply it unconfirmed.",
+            "Propose role (room/mix vs participant), name, and gender for a list of candidate meeting input files, from filename heuristics (ADR 0017). Pass every attached path, media and non-media together — non-media files (PDF/DOCX/text/glossaries) come back separately in context_paths, never guessed as a room/participant role; route those to role: context / docs. Present the result to the user for confirmation/edit — never apply it unconfirmed.",
             json!({"type":"object","required":["paths"],"properties":{"paths":{"type":"array","items":{"type":"string"}}}}),
         ),
         tool(
@@ -171,7 +171,13 @@ fn audio_schema() -> Value {
                 "type":"string",
                 "description":"Path to accompanying documents/materials (folder or file). Fed to prepare-context → vd-assets for fix-asr / fix-terms (glossary, names, domain terms)."
             },
-            "output_dir": {"type":"string"}
+            "context": {
+                "type":"array",
+                "items": {"type":"string"},
+                "description":"Named Context bundle(s) from `vdctl context add` (ADR 0021), repeatable — reusable glossary/dictionary sets, layered on top of `docs` not replacing it. Requires `working_dir` (resolves against `<working_dir>/.voxdecoder/contexts/<name>`)."
+            },
+            "output_dir": {"type":"string"},
+            "working_dir": {"type":"string","description":"Project root — required when `context` is set."}
         }
     })
 }
@@ -233,6 +239,11 @@ fn meeting_schema() -> Value {
             "docs": {
                 "type":"string",
                 "description":"Path to accompanying documents/materials (folder or file). Sugar for inputs[].role=context — prepare-context → vd-assets for fix-asr / fix-terms."
+            },
+            "context": {
+                "type":"array",
+                "items": {"type":"string"},
+                "description":"Named Context bundle(s) from `vdctl context add` (ADR 0021), repeatable — each becomes its own inputs[].role=context alongside `docs`. Requires `working_dir` (resolves against `<working_dir>/.voxdecoder/contexts/<name>`)."
             }
         }
     })

@@ -16,15 +16,15 @@ pub struct Cli {
     pub inputs: Vec<PathBuf>,
 
     /// Force meeting interpretation; skip the ambiguity prompt
-    #[arg(long, global = true)]
+    #[arg(short = 'M', long, global = true)]
     pub meeting: bool,
 
     /// Force batch (independent per-file) interpretation; skip the ambiguity prompt
-    #[arg(long, global = true)]
+    #[arg(short = 'b', long, global = true)]
     pub batch: bool,
 
     /// Transcribe engine (default: gigaam)
-    #[arg(long, global = true)]
+    #[arg(short = 'a', long, global = true)]
     pub asr: Option<String>,
 
     /// ASR model
@@ -32,27 +32,32 @@ pub struct Cli {
     pub model: Option<String>,
 
     /// Device for ASR (cpu, metal, cuda, auto)
-    #[arg(long, global = true)]
+    #[arg(short = 'D', long, global = true)]
     pub device: Option<String>,
 
     /// Context materials (docs folder or file)
-    #[arg(long, global = true)]
+    #[arg(short = 'd', long, global = true)]
     pub docs: Option<PathBuf>,
+
+    /// Named Context bundle(s) from `vdctl context add` (ADR 0021), repeatable —
+    /// layers on top of `--docs`, not a replacement for it.
+    #[arg(short = 'c', long = "context", global = true)]
+    pub context: Vec<String>,
 
     /// Output directory
     #[arg(short, long, global = true)]
     pub output_dir: Option<PathBuf>,
 
     /// Working directory (default: cwd)
-    #[arg(long, global = true)]
+    #[arg(short = 'w', long, global = true)]
     pub working_dir: Option<PathBuf>,
 
     /// Plan the Job without executing (dry-run)
-    #[arg(long, global = true)]
+    #[arg(short = 'n', long, global = true)]
     pub dry_run: bool,
 
     /// Output as JSON (with --dry-run)
-    #[arg(long, global = true)]
+    #[arg(short = 'j', long, global = true)]
     pub json: bool,
 
     /// Progress rendering (text, json)
@@ -64,12 +69,17 @@ pub struct Cli {
     pub quiet: bool,
 
     /// Overwrite existing intermediates/outputs (skip prompt)
-    #[arg(long, global = true)]
+    #[arg(short = 'O', long, global = true)]
     pub overwrite: bool,
 
     /// Reuse existing intermediates (skip prompt)
-    #[arg(long, global = true)]
+    #[arg(short = 'r', long, global = true)]
     pub reuse: bool,
+
+    /// Skip the local generative AI style-polish pass (ADR 0020 Tier 2, on by
+    /// default — runs in place on the final transcript)
+    #[arg(long = "no-ai", global = true)]
+    pub no_ai: bool,
 
     /// Runtime transport (auto, tcp, socket)
     #[arg(long, global = true)]

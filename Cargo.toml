@@ -8,6 +8,7 @@ members = [
     "src/crates/vd-text",
     "src/crates/vd-classify",
     "src/crates/vd-cli",
+    "src/crates/vd-context",
     "src/cli/process/vd-assets",
     "src/cli/process/vd-pipeline",
     "src/cli/process/vd-diarize",
@@ -26,6 +27,7 @@ members = [
     "src/cli/fix/vd-fix-layout",
     "src/cli/fix/vd-fix-disfluency",
     "src/cli/fix/vd-fix-overlap",
+    "src/cli/fix/vd-fix-ai",
 ]
 default-members = [
     "src/crates/vd-artifact",
@@ -35,6 +37,7 @@ default-members = [
     "src/crates/vd-text",
     "src/crates/vd-classify",
     "src/crates/vd-cli",
+    "src/crates/vd-context",
     "src/cli/process/vd-assets",
     "src/cli/process/vd-pipeline",
     "src/cli/process/vd-diarize",
@@ -53,6 +56,7 @@ default-members = [
     "src/cli/fix/vd-fix-layout",
     "src/cli/fix/vd-fix-disfluency",
     "src/cli/fix/vd-fix-overlap",
+    "src/cli/fix/vd-fix-ai",
 ]
 exclude = [
     "src/desktop/src-tauri",

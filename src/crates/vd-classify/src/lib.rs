@@ -19,7 +19,7 @@ mod gender;
 mod mix;
 mod strip;
 
-pub use classify::classify_inputs;
+pub use classify::{classify_inputs, partition_media};
 pub use gender::{guess_gender_by_suffix, infer_gender, Gender};
 pub use mix::is_mix_token;
 pub use strip::strip_basename_noise;

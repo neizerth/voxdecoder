@@ -26,6 +26,8 @@ serde_yaml = "0.9"
 thiserror = "2"
 toml = "0.8"
 vd-artifact = { path = "../../../crates/vd-artifact" }
+vd-context = { path = "../../../crates/vd-context" }
+vd-cli = { path = "../../../crates/vd-cli" }
 vd-progress = { path = "../../../crates/vd-progress" }
 vd-pipeline = { path = "../vd-pipeline" }
 vd-input = { path = "../../../crates/vd-input" }
