@@ -71,11 +71,15 @@ If both a file and a URL appear for the **same** input, ask which one to use (XO
    1. **Use it** (default) → omit `options.ai_clean_enabled` (or pass `true`)
    2. **Skip it** (deterministic cleanup only, faster, more literal) → `options: { ai_clean_enabled: false }`
    Name the model when asking. Skip this question if the user already said "no AI" / «без ИИ» / similar anywhere earlier in the conversation — just pass `ai_clean_enabled: false` directly.
-9. Confirm the assembled `inputs` + meeting model + alignment mode + speed with the user (include URLs, mix mode, any `subtitles` choices).
-10. **Artifact output location** (see section below) — **required** absolute `working_dir` / `output.dir` = conversation project folder. **Refuse** `execute: true` if unset or if it would land in the VoxDecoder checkout while the chat project is elsewhere.
-11. **Prior run / leftovers** (see section below) — if intermediates or meeting artifacts already exist next to the media **or** in the chosen output dir, ask overwrite vs continue **before** execute.
-12. Call `process_meeting` with `execute: true` only after confirmation. When using the default, **omit** `speed` (do not pass `2.0`). Pass `overwrite: true` only when the user chose a fresh reprocess. Always pass absolute `working_dir` (and `output.dir` when set). Pass `meeting.alignment.mode` when the duration prompt chose one.
-13. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
+9. **Cloud postprocess** (ADR 0022, off by default) — if a `prompts/` folder exists next to the media with one or more `<n>.<provider>.md` / `<name>.<provider>.md` files, ask **explicitly** before using it — this sends the transcript to a third-party API (OpenAI / Anthropic / GigaChat), not a local model. State plainly what's about to happen ("this will send the transcript to OpenAI"), as a **numbered choice**:
+   1. **Skip it** (default) → omit `options.cloud_postprocess` / pass `false`
+   2. **Use it** → `options: { cloud_postprocess: true }`
+   Never default to "use it". Skip this question entirely if there's no `prompts/` folder (or it's empty).
+10. Confirm the assembled `inputs` + meeting model + alignment mode + speed with the user (include URLs, mix mode, any `subtitles` choices).
+11. **Artifact output location** (see section below) — **required** absolute `working_dir` / `output.dir` = conversation project folder. **Refuse** `execute: true` if unset or if it would land in the VoxDecoder checkout while the chat project is elsewhere.
+12. **Prior run / leftovers** (see section below) — if intermediates or meeting artifacts already exist next to the media **or** in the chosen output dir, ask overwrite vs continue **before** execute.
+13. Call `process_meeting` with `execute: true` only after confirmation. When using the default, **omit** `speed` (do not pass `2.0`). Pass `overwrite: true` only when the user chose a fresh reprocess. Always pass absolute `working_dir` (and `output.dir` when set). Pass `meeting.alignment.mode` when the duration prompt chose one.
+14. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
 
 ## Artifact output location
 

@@ -1,6 +1,6 @@
-//! Prompt construction — ADR 0011's Optional-strategy text, scoped down to the
-//! two strategies this tier actually automates. Single source of truth with ADR
-//! 0011: this file quotes that document's own wording, not a re-authored version.
+//! Prompt construction — ADR 0011 Optional strategies + baseline hygiene the
+//! generative pass must also apply (noise / casing / light grammar), because
+//! deterministic Tier 0 often leaves residue on meeting merges.
 
 use std::fmt;
 
@@ -40,15 +40,18 @@ impl Strategy {
     fn instruction(self) -> &'static str {
         match self {
             Self::MakeNatural => {
-                "Make spoken language more natural: you may lightly simplify conversational \
-speech (example: \"Ну, в общем...\" -> \"Да...\"). This changes speaking style, which is why \
-it requires explicit selection."
+                "Make spoken language more natural: lightly simplify conversational speech \
+(example: \"Ну, в общем...\" -> \"Да...\"). Also: capitalize the first letter of each \
+sentence and of each turn body; repair obvious local grammar / agreement breaks from ASR \
+(wrong case, glued words, broken verb forms) so the sentence reads coherently — without \
+changing facts, names, or intent. Do not rewrite into a summary."
             }
             Self::RemoveFillers => {
-                "Remove filler words: strip mid-sentence discourse fillers inside otherwise \
-substantive speech (examples: \"как бы\", \"типа\", \"в общем\", \"короче\"). These may be \
-meaningful in conversational analysis, which is why this requires explicit selection. Only \
-mid-sentence fillers inside real speech — not standalone backchannel turns."
+                "Remove filler words and speech noise: strip mid-sentence discourse fillers \
+(\"как бы\", \"типа\", \"в общем\", \"короче\") and hesitation / stutter garbage \
+(\"э-э\", \"э-э-э\", \"аа\", \"м-м-м\", \"да-да-да\", \"нет-нет-нет\" — collapse stutter \
+runs to a single \"да\"/\"нет\" or drop if empty). Keep sole-turn meaningful acks \
+(\"Угу.\", \"Ага.\"). Do not gut real hedges the speaker needed."
             }
         }
     }
@@ -60,29 +63,38 @@ impl fmt::Display for Strategy {
     }
 }
 
-/// Forbidden-operations list, quoted verbatim from ADR 0011 ("Forbidden
-/// operations" + "Conservative rule") — applies regardless of which strategies
-/// are selected.
+const BASELINE_HYGIENE: &str = "\
+Always apply this baseline hygiene (in addition to the selected strategies):
+- Strip hesitation syllables: э-э / э-э-э / а-а-а / м-м-м / bare эээ.
+- Collapse stutter affirmation runs: да-да-да → да; нет-нет-нет → нет.
+- Capitalize sentence starts (including the first letter after a **Speaker** header).
+- Fix clearly broken local grammar from ASR so clauses agree — keep meaning and wording close.
+- Drop empty searching husks with no content (lone \"Хмм.\", \"А-\") inside a longer turn.
+- Do not merge/split speaker turns; do not rename **Speaker** headers.";
+
 const FORBIDDEN_OPERATIONS: &str = "\
 Regardless of selected strategies, you must never:
-- summarize
-- paraphrase
-- rewrite
-- improve style (except under \"Make spoken language more natural\", when selected)
+- summarize the conversation or describe what it is about
+- write a meta-commentary (\"this text is a recording of…\", \"the speakers discuss…\")
+- paraphrase wholesale or rewrite into a shorter account
 - reorder sentences
 - merge speaker turns
 - split speaker turns
-- reassign or rename speakers / rewrite **Name** headers (including collapsing everyone to one label)
+- drop, reassign, or rename speakers / rewrite **Name** headers (including collapsing everyone to one label)
 - introduce pipeline/input-role ids as speaker labels (room, merged, mix, track-0, S0, ...) when \
 they were not already **...** headers in the source
 - translate
-- infer missing information
-- remove meaningful repetitions that are not noise/stutter under a selected strategy
-- invent terminology
+- invent missing facts or terminology
 - Latinize/transliterate speaker names or other proper names unless the source already used that script
 
-The transcript must remain a transcript. When uncertain, preserve the original wording of that \
-span unchanged rather than guessing.";
+Hard output contract:
+- Return the FULL transcript chunk, turn by turn, with only local edits allowed.
+- Keep every **Speaker** header byte-for-byte and in the same order.
+- Output length must stay close to the input length (noise removal may shorten slightly; collapsing into a synopsis is failure).
+- When uncertain about a span, copy that span unchanged.
+- Do not add commentary, explanations, titles, or markdown fences — transcript text only.
+
+The transcript must remain a transcript.";
 
 /// Build the full prompt for one style-polish pass. `strategies` must be
 /// non-empty (ADR 0011: "select at least one ... or Skip for none" — Skip means
@@ -96,12 +108,13 @@ pub fn build(strategies: &[Strategy], transcript: &str) -> String {
     }
 
     format!(
-        "You are performing a narrowly-scoped style-polish pass on a speech transcript. \
+        "You are editing ONE CHUNK of a speech transcript in place.\n\
+This is a line-edit pass, not analysis and not summarization.\n\
 Apply ONLY the following selected strategies:\n\n\
 {instructions}\n\
+{BASELINE_HYGIENE}\n\n\
 {FORBIDDEN_OPERATIONS}\n\n\
-Output the full transcript with only the selected strategies applied. Do not add commentary, \
-explanations, or markdown fences around the output — output the transcript text only.\n\n\
+Edit the chunk below. Emit the edited chunk only.\n\n\
 --- TRANSCRIPT START ---\n\
 {transcript}\n\
 --- TRANSCRIPT END ---"
@@ -121,21 +134,20 @@ mod tests {
 
     #[test]
     fn build_includes_only_selected_strategy_instructions() {
-        // The forbidden-operations boilerplate legitimately mentions "Make
-        // spoken language more natural" by name (it's the carve-out for style
-        // changes) even when that strategy isn't selected — so check the
-        // strategy's actual *instruction* text, not the bare name.
         let prompt = build(&[Strategy::RemoveFillers], "hello world");
         assert!(prompt.contains(Strategy::RemoveFillers.instruction()));
         assert!(!prompt.contains(Strategy::MakeNatural.instruction()));
     }
 
     #[test]
-    fn build_always_includes_forbidden_operations() {
+    fn build_always_includes_forbidden_operations_and_hygiene() {
         let prompt = build(&[Strategy::MakeNatural], "x");
         assert!(prompt.contains("must never"));
         assert!(prompt.contains("merge speaker turns"));
-        assert!(prompt.contains("**Name**") || prompt.contains("Name headers"));
+        assert!(prompt.contains("summarize"));
+        assert!(prompt.contains("FULL transcript"));
+        assert!(prompt.contains("Strip hesitation syllables"));
+        assert!(prompt.contains("Capitalize sentence starts"));
     }
 
     #[test]

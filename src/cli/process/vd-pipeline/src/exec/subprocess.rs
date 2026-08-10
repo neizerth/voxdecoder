@@ -29,6 +29,8 @@ impl Binder for SubprocessBinder {
             Capability::Postprocess => run_postprocess(req),
             Capability::ImportUrl => run_import_url(req),
             Capability::FixAi => run_fix_ai(req),
+            Capability::CloudPostprocess => run_cloud_postprocess(req),
+            Capability::SnapshotOutput => run_snapshot_output(req),
         }
     }
 }
@@ -215,8 +217,8 @@ fn infer_preprocess_output(req: &InvokeRequest) -> PathBuf {
     if let Some(d) = &req.output_dir {
         return d.join(name);
     }
-    // ADR 0017 Decision B: intermediates live in global cache, not next to input.
-    vd_artifact::job_cache_dir(&req.cache_key).join(name)
+    // ADR 0023 Decision 2: intermediates land in out/, visible next to input.
+    vd_artifact::paths::out_dir_for_input(&req.input).join(name)
 }
 
 fn filters_include_extract_audio(req: &InvokeRequest) -> bool {
@@ -675,6 +677,7 @@ fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
     // Final pass: any leftover `room`/`merged` on *all* turns (including wrongly
     // classified participant tracks) → real participant name. Never ship mix ids.
     finalize_meeting_speakers(&mut turns, timeline.as_ref(), &participant_ids);
+    turns.retain(|t| !is_mix_branch_label(&t.speaker) && t.speaker != "Unknown");
     sort_turns_chronologically(&mut turns, &mix_turns);
 
     // Roster = participant display names only (never the mix/room branch id).
@@ -964,6 +967,17 @@ fn load_speaker_timeline(
         .map_err(|e| ExecError::Step(format!("read timeline: {e}")))?;
     let value: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|e| ExecError::Step(format!("parse timeline: {e}")))?;
+    // CI stub (`provider: stub`) invents two fake 60s clusters — never use it
+    // for residual attribution (it dumps the quiet participant onto all mix gaps).
+    if value
+        .pointer("/backend/provider")
+        .and_then(|v| v.as_str())
+        .is_some_and(|p| p.eq_ignore_ascii_case("stub"))
+    {
+        return Err(ExecError::Step(
+            "stub diarization timeline ignored for meeting attribution".into(),
+        ));
+    }
     // Prefer vd-diarize shape (`segments` with start/end); fall back to pipeline shape.
     if let Some(segments) = value.get("segments").and_then(|v| v.as_array()) {
         let speakers = segments
@@ -1095,6 +1109,8 @@ fn finalize_meeting_speakers(
     attribute_mix_residual(&mut residual, timeline, &participant_turns, &names);
     scrub_mix_branch_labels(&mut residual, &participant_turns, &names);
 
+    // Rewrite mix-labeled slots in order; dropped residual → Unknown (filtered by
+    // callers that care; markdown still shouldn't show `room`).
     let mut residual_iter = residual.into_iter();
     for turn in turns.iter_mut() {
         if is_mix_branch_label(&turn.speaker) {
@@ -1108,10 +1124,16 @@ fn finalize_meeting_speakers(
 }
 
 /// Relabel mix residual: never keep `room` / mix branch id in the artifact.
-/// Prefer failed-track fallback when one participant ASR is near-empty; else
-/// diarize-timeline → participant correlation; else weakest / sole / `Unknown`.
+///
+/// Priority:
+/// 1. Failed / near-empty participant track → all residual goes to that speaker
+///    (their speech lives only on the mix).
+/// 2. Real diarize timeline → correlate clusters to participants by overlap.
+/// 3. Soft lexical match of residual text to an existing participant turn.
+/// 4. Otherwise **drop** the residual — do not dump it on the quietest healthy
+///    speaker (that inverted coach/coachee roles when stub diarize left gaps).
 fn attribute_mix_residual(
-    residual: &mut [crate::meeting_artifact::MeetingTurn],
+    residual: &mut Vec<crate::meeting_artifact::MeetingTurn>,
     timeline: Option<&crate::meeting_artifact::SpeakerTimeline>,
     participant_turns: &[crate::meeting_artifact::MeetingTurn],
     participant_names: &[String],
@@ -1120,34 +1142,92 @@ fn attribute_mix_residual(
         return;
     }
 
-    let fallback = residual_fallback_name(participant_turns, participant_names);
-
-    // Failed / near-empty track: their speech lives only on the mix. Stub or
-    // sparse diarize would otherwise map every residual window onto the strong
-    // track (the only one with overlap evidence) and steal the failed speaker's
-    // words. Skip diarize correlation in that case.
-    if failed_participant_track(participant_turns, participant_names).is_some() {
+    if let Some(failed) = failed_participant_track(participant_turns, participant_names) {
         for turn in residual.iter_mut() {
-            turn.speaker = fallback.clone();
+            turn.speaker = failed.clone();
         }
         return;
     }
 
     let diarize_map = timeline
+        .filter(|tl| timeline_is_usable(tl))
         .map(|tl| correlate_diarize_to_participants(tl, participant_turns, participant_names))
         .unwrap_or_default();
 
-    for turn in residual.iter_mut() {
-        if let Some(tl) = timeline {
+    residual.retain_mut(|turn| {
+        if let Some(tl) = timeline.filter(|t| timeline_is_usable(t)) {
             if let Some(ds) = active_diarize_speaker(tl, turn.start_sec, turn.end_sec) {
                 if let Some(name) = diarize_map.get(&ds) {
                     turn.speaker = name.clone();
-                    continue;
+                    return true;
                 }
             }
         }
-        turn.speaker = fallback.clone();
+        if let Some(name) =
+            lexical_residual_speaker(&turn.text, participant_turns, participant_names)
+        {
+            turn.speaker = name;
+            return true;
+        }
+        // Both tracks healthy + no usable diarize + no lexical anchor → drop.
+        false
+    });
+}
+
+/// Stub / tiny timelines (e.g. two 60s fake clusters) must not drive attribution.
+fn timeline_is_usable(tl: &crate::meeting_artifact::SpeakerTimeline) -> bool {
+    if tl.speakers.len() < 2 {
+        return false;
     }
+    let mut min_s = f64::MAX;
+    let mut max_e = f64::MIN;
+    for seg in &tl.speakers {
+        min_s = min_s.min(seg.start_sec);
+        max_e = max_e.max(seg.end_sec);
+    }
+    if !min_s.is_finite() || !max_e.is_finite() {
+        return false;
+    }
+    // Real meetings are minutes+; stub covers ~120s with two blocks.
+    (max_e - min_s) >= 180.0 && tl.speakers.len() >= 4
+}
+
+/// Soft match: which participant's wording is closest to this residual span.
+fn lexical_residual_speaker(
+    text: &str,
+    participant_turns: &[crate::meeting_artifact::MeetingTurn],
+    participant_names: &[String],
+) -> Option<String> {
+    const MIN_RATIO: f64 = 0.45;
+    let r_norm = normalize_compare(text);
+    if r_norm.chars().count() < 12 {
+        return None;
+    }
+    let mut best: Option<(f64, String)> = None;
+    for name in participant_names {
+        if is_mix_branch_label(name) {
+            continue;
+        }
+        for p in participant_turns.iter().filter(|t| &t.speaker == name) {
+            let p_norm = normalize_compare(&p.text);
+            if p_norm.is_empty() {
+                continue;
+            }
+            let ratio = if p_norm == r_norm {
+                1.0
+            } else {
+                vd_text::similarity::asr_near_duplicate_ratio(&p_norm, &r_norm)
+            };
+            let better = match best {
+                None => ratio >= MIN_RATIO,
+                Some((s, _)) => ratio > s + 0.02 && ratio >= MIN_RATIO,
+            };
+            if better {
+                best = Some((ratio, name.clone()));
+            }
+        }
+    }
+    best.map(|(_, n)| n)
 }
 
 /// Last-line scrub: any leftover `room`/`merged` label → fallback name.
@@ -1171,8 +1251,9 @@ fn residual_fallback_name(
     if participant_names.len() == 1 {
         return participant_names[0].clone();
     }
+    // Only the near-empty track may claim unlabeled residual. Never fall back
+    // to the quietest *healthy* speaker — that inverted coach/coachee roles.
     failed_participant_track(participant_turns, participant_names)
-        .or_else(|| weakest_participant(participant_turns, participant_names))
         .unwrap_or_else(|| "Unknown".into())
 }
 
@@ -1202,29 +1283,6 @@ fn failed_participant_track(
     } else {
         None
     }
-}
-
-fn weakest_participant(
-    turns: &[crate::meeting_artifact::MeetingTurn],
-    names: &[String],
-) -> Option<String> {
-    if names.is_empty() {
-        return None;
-    }
-    let mut best: Option<(usize, &str)> = None;
-    for name in names {
-        let chars: usize = turns
-            .iter()
-            .filter(|t| &t.speaker == name)
-            .map(|t| t.text.chars().count())
-            .sum();
-        match best {
-            None => best = Some((chars, name.as_str())),
-            Some((c, _)) if chars < c => best = Some((chars, name.as_str())),
-            _ => {}
-        }
-    }
-    best.map(|(_, n)| n.to_string())
 }
 
 fn active_diarize_speaker(
@@ -1310,10 +1368,10 @@ fn normalize_compare(text: &str) -> String {
     out
 }
 
-/// Sort by `start_sec`, then by where the turn's text sits inside the overlapping
-/// mix segment (ASR chunks often share identical window starts). When mix anchors
-/// are too close to trust, prefer the longer turn first (coach monologue before a
-/// short reply in the same window). Speaker name is last-resort only.
+/// Sort by mix-window clock when available, else `start_sec`. Uses a single
+/// total key so Rust's sort never sees an inconsistent comparator (NaN / mixed
+/// anchor vs start_sec paths used to panic with "does not correctly implement
+/// a total order").
 fn sort_turns_chronologically(
     turns: &mut [crate::meeting_artifact::MeetingTurn],
     mix_turns: &[crate::meeting_artifact::MeetingTurn],
@@ -1537,8 +1595,8 @@ fn infer_diarize_output(req: &InvokeRequest) -> PathBuf {
     if let Some(d) = &req.output_dir {
         return d.join(name);
     }
-    // ADR 0017 Decision B: intermediates live in global cache, not next to input.
-    vd_artifact::job_cache_dir(&req.cache_key).join(name)
+    // ADR 0023 Decision 2: intermediates land in out/, visible next to input.
+    vd_artifact::paths::out_dir_for_input(&req.input).join(name)
 }
 
 fn run_transcribe(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
@@ -1636,8 +1694,8 @@ fn infer_gigaam_output(req: &InvokeRequest) -> PathBuf {
     if let Some(d) = &req.output_dir {
         return d.join(name);
     }
-    // ADR 0017 Decision B: intermediates live in global cache, not next to input.
-    vd_artifact::job_cache_dir(&req.cache_key).join(name)
+    // ADR 0023 Decision 2: intermediates land in out/, visible next to input.
+    vd_artifact::paths::out_dir_for_input(&req.input).join(name)
 }
 
 fn run_prepare_context(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
@@ -1647,8 +1705,8 @@ fn run_prepare_context(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
         .clone()
         .or_else(|| req.context_assets.clone())
         .unwrap_or_else(|| {
-            // ADR 0017 Decision B: assets live in global cache, not hidden .voxdecoder.
-            vd_artifact::job_cache_dir(&req.cache_key).join("assets")
+            // ADR 0023 Decision 2: assets land in out/, visible next to input.
+            vd_artifact::paths::out_dir_for_input(&req.input).join("assets")
         });
 
     // No docs root / nothing convertible → empty assets dir (fix-* still run).
@@ -1824,8 +1882,8 @@ fn run_fix_ai(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
     if let Some(reused) = reuse_existing_for_input(req, &output, &input) {
         return Ok(reused);
     }
+    // Flat CLI (no `run` subcommand) — unlike other stage binaries.
     let mut args = vec![
-        "run".into(),
         "-i".into(),
         input.display().to_string(),
         "-q".into(),
@@ -1856,6 +1914,99 @@ fn run_fix_ai(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
         primary_output: output,
         outputs: BTreeMap::new(),
     })
+}
+
+/// Prompt-file-driven cloud postprocess (ADR 0022) — `vd-postprocess cloud`.
+/// No-op (falls through to the input unchanged) when the `prompts/` folder
+/// next to the transcript doesn't exist or has no prompt files; that check
+/// happens inside `vd-postprocess cloud` itself, not here, so a `prompts/`
+/// folder dropped in after planning still gets picked up at execution time.
+fn run_cloud_postprocess(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
+    let bin = find_bin("vd-postprocess")?;
+    let input = resolve_fix_ai_input(&req.input);
+    let mut args = vec![
+        "cloud".into(),
+        "-i".into(),
+        input.display().to_string(),
+        "-w".into(),
+        req.working_dir.display().to_string(),
+        "--json".into(),
+        "-q".into(),
+    ];
+    if let Some(prompts) = req.options.get("prompts_dir").and_then(ArgValue::as_string) {
+        args.push("--prompts".into());
+        args.push(prompts);
+    }
+    let stdout = run_cmd_capture(&bin, &args, req)?;
+    let parsed: serde_json::Value = serde_json::from_str(&stdout)
+        .map_err(|e| ExecError::Step(format!("vd-postprocess cloud: invalid JSON output: {e}")))?;
+    let chain_output = parsed
+        .get("chain_output")
+        .and_then(|v| v.as_str())
+        .map(PathBuf::from);
+    Ok(InvokeResult {
+        primary_output: chain_output.unwrap_or(input),
+        outputs: BTreeMap::new(),
+    })
+}
+
+/// Copies its input into `out/{stem}.{label}.md` and passes the input
+/// through unchanged (ADR 0023 Decision 1) — no subprocess, pure file copy.
+/// `options.label` selects the suffix (`"raw"` / `"ai"`); same JSON→MD
+/// redirect as `vd-fix-ai` for the meeting case (reuses
+/// `resolve_fix_ai_input`, since a snapshot after `meeting-merge`/`fix-ai`
+/// faces the identical JSON-artifact-vs-markdown-sibling situation).
+fn run_snapshot_output(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
+    let label = req
+        .options
+        .get("label")
+        .and_then(ArgValue::as_string)
+        .ok_or_else(|| ExecError::Step("snapshot-output requires options.label".into()))?;
+    let input = resolve_fix_ai_input(&req.input);
+    if !input.is_file() {
+        // Nothing to snapshot yet (e.g. planning-time preview) — not an error.
+        return Ok(InvokeResult {
+            primary_output: req.input.clone(),
+            outputs: BTreeMap::new(),
+        });
+    }
+    let out_dir = vd_artifact::paths::out_dir_for_input(&input);
+    std::fs::create_dir_all(&out_dir)
+        .map_err(|e| ExecError::Step(format!("mkdir {}: {e}", out_dir.display())))?;
+    let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
+    let stem = stem.strip_suffix(".fixed").unwrap_or(stem);
+    let dest = out_dir.join(format!("{stem}.{label}.md"));
+    std::fs::copy(&input, &dest)
+        .map_err(|e| ExecError::Step(format!("copy {} -> {}: {e}", input.display(), dest.display())))?;
+    Ok(InvokeResult {
+        primary_output: req.input.clone(),
+        outputs: BTreeMap::new(),
+    })
+}
+
+/// Same as [`run_cmd`] but captures + returns stdout instead of echoing it —
+/// needed when the caller has to parse structured (`--json`) output.
+fn run_cmd_capture(bin: &Path, args: &[String], req: &InvokeRequest) -> Result<String, ExecError> {
+    let mut cmd = Command::new(bin);
+    cmd.args(args).current_dir(&req.working_dir);
+    for (k, v) in progress_env(req) {
+        cmd.env(k, v);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| ExecError::Step(format!("{}: {e}", bin.display())))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let detail = stderr.trim();
+        let detail = if detail.is_empty() { stdout.trim() } else { detail };
+        return Err(ExecError::Step(format!(
+            "{} exited {}: {detail}",
+            bin.display(),
+            output.status.code().unwrap_or(1)
+        )));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// `vd-fix-overlap` has a different CLI shape from the other `vd-fix-*`
@@ -1957,8 +2108,8 @@ fn infer_fix_output(req: &InvokeRequest) -> PathBuf {
     if let Some(d) = &req.output_dir {
         return d.join(name);
     }
-    // ADR 0017 Decision B: intermediates live in global cache, not next to input.
-    vd_artifact::job_cache_dir(&req.cache_key).join(name)
+    // ADR 0023 Decision 2: intermediates land in out/, visible next to input.
+    vd_artifact::paths::out_dir_for_input(&req.input).join(name)
 }
 
 fn run_cmd(
@@ -2350,7 +2501,9 @@ mod tests {
                 speaker: "Владимир".into(),
                 start_sec: 0.0,
                 end_sec: 10.0,
-                text: "привет от владимира длинный текст чтобы покрыть".into(),
+                // failed_participant_track needs max >= 200 chars to treat the
+                // other track as genuinely failed (not just a quiet moment).
+                text: "привет от владимира длинный текст чтобы покрыть порог в двести символов и не спутать эту реплику с короткой случайной фразой из другого спикера значит нужно ещё немного слов сюда добавить для верности".into(),
             },
             crate::meeting_artifact::MeetingTurn {
                 speaker: "Игорь".into(),

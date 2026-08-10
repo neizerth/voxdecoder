@@ -51,6 +51,17 @@ pub struct AudioRequest {
     /// On by default. `true` drops the `fix-ai` step from the pipeline entirely.
     #[serde(default)]
     pub no_ai: bool,
+    /// Prompt-file-driven cloud postprocess (ADR 0022) — **off by default**,
+    /// explicit opt-in required (Decision 5: consent before sending a
+    /// transcript to a third-party API). `true` adds the step; it no-ops on
+    /// its own when `prompts/` next to the audio has nothing in it.
+    #[serde(default)]
+    pub cloud_postprocess: bool,
+    /// On by default. `true` skips writing `out/{stem}.raw.md` (ADR 0023
+    /// Decision 1) — the deterministic pipeline's own result, before any AI
+    /// touches it.
+    #[serde(default)]
+    pub no_raw: bool,
 }
 
 /// `strategies` must be non-empty when `ai_clean` is set at all — ADR 0011: "select at
@@ -157,6 +168,8 @@ pub fn plan_audio(
         overwrite: request.overwrite,
         ai_clean,
         ai_clean_enabled: !request.no_ai,
+        cloud_postprocess: request.cloud_postprocess,
+        raw_copy_enabled: !request.no_raw,
     }))
 }
 

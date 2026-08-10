@@ -1,7 +1,6 @@
 //! Commands for `vd-pipeline`.
 
 mod config_cmd;
-mod prune;
 mod run;
 
 use std::ffi::{OsStr, OsString};
@@ -17,7 +16,6 @@ pub use run::RunArgs;
 pub enum Command {
     Run(RunArgs),
     Config(ConfigArgs),
-    Prune(PruneCli),
 }
 
 #[derive(Debug, Parser)]
@@ -39,8 +37,6 @@ enum RootCommand {
     Run(RunCli),
     /// Show or change default settings
     Config(ConfigArgs),
-    /// Delete old cache entries from $VD_HOME/cache
-    Prune(PruneCli),
 }
 
 #[derive(Debug, Clone, Parser)]
@@ -122,20 +118,6 @@ impl From<CliProgress> for ProgressMode {
 }
 
 #[derive(Debug, Clone, Parser)]
-#[command(about = "Delete old cache entries from $VD_HOME/cache")]
-pub struct PruneCli {
-    /// Delete entries older than this duration (e.g. 7d, 24h)
-    #[arg(long = "older-than", default_value = "7d")]
-    pub older_than: String,
-    /// Actually delete (default: dry-run only)
-    #[arg(long = "force", short = 'f')]
-    pub force: bool,
-    /// Skip confirmation (use with --force)
-    #[arg(long = "yes", short = 'y')]
-    pub yes: bool,
-}
-
-#[derive(Debug, Clone, Parser)]
 pub struct ConfigArgs {
     #[command(subcommand)]
     pub action: ConfigAction,
@@ -201,7 +183,6 @@ where
     match root.command {
         RootCommand::Run(cli) => Ok(Command::Run(validate_run(cli)?)),
         RootCommand::Config(c) => Ok(Command::Config(c)),
-        RootCommand::Prune(c) => Ok(Command::Prune(c)),
     }
 }
 
@@ -209,7 +190,6 @@ pub fn dispatch(cmd: Command) -> Result<(), CliError> {
     match cmd {
         Command::Run(args) => run::execute(args),
         Command::Config(args) => config_cmd::execute(args),
-        Command::Prune(args) => prune::execute(args),
     }
 }
 
@@ -220,7 +200,7 @@ fn normalize_argv(mut args: Vec<OsString>) -> Vec<OsString> {
     let first = args.get(1).map(OsString::as_os_str);
     let known = matches!(
         first.and_then(OsStr::to_str),
-        Some("run" | "config" | "prune" | "help" | "--help" | "-h" | "--version" | "-V")
+        Some("run" | "config" | "help" | "--help" | "-h" | "--version" | "-V")
     );
     if !known {
         args.insert(1, OsString::from("run"));

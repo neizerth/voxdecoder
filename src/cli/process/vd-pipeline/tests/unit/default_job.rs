@@ -16,6 +16,8 @@ fn base_args() -> DefaultJobArgs {
         docs: None,
         ai_clean: None,
         ai_clean_enabled: true,
+        cloud_postprocess: false,
+        raw_copy_enabled: true,
         output_dir: None,
         working_dir: None,
         continue_on_error: false,

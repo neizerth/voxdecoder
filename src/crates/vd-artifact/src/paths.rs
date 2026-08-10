@@ -169,6 +169,46 @@ pub fn work_dir_for_input(input: &Path) -> PathBuf {
         .join(DEFAULT_WORK_SUBDIR)
 }
 
+/// User-facing output folder (ADR 0022 Decision 2/11, widened by ADR 0023
+/// Decision 2): `{input_parent}/out`. Every stage of the pipeline — prepared
+/// media, transcripts, each `fix-*` step's output, the final `.raw.md` /
+/// `.ai.md` — lands here now, replacing the old hidden global cache
+/// (`job_cache_dir`) as the default when no explicit output dir is given.
+///
+/// If `input` is already inside an `out` folder (chained from an earlier
+/// stage whose output already landed there), returns that same folder
+/// instead of nesting another `out/out` — same idempotency guard as
+/// [`work_dir_for_input`].
+///
+/// If `out` already exists as something other than a directory (a stray
+/// file with that name, not our own folder), disambiguate with a numeric
+/// suffix (`out-2`, `out-3`, ...) rather than colliding with it. Re-running
+/// the same input reuses (overwrites into) an existing `out/` directory —
+/// disambiguation is only for the stray-file collision case (ADR 0023
+/// Decision 6), not for "already has a previous run's files."
+pub fn out_dir_for_input(input: &Path) -> PathBuf {
+    let parent = input.parent().unwrap_or_else(|| Path::new("."));
+    if is_out_dir(parent) {
+        return parent.to_path_buf();
+    }
+    let base = parent.join("out");
+    if !base.exists() || base.is_dir() {
+        return base;
+    }
+    let mut n = 2;
+    loop {
+        let candidate = parent.join(format!("out-{n}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+fn is_out_dir(path: &Path) -> bool {
+    path.file_name().and_then(|s| s.to_str()) == Some("out")
+}
+
 fn is_work_dir(path: &Path) -> bool {
     path.file_name().and_then(|s| s.to_str()) == Some(DEFAULT_WORK_SUBDIR)
         && path
@@ -417,6 +457,38 @@ mod tests {
         env::set_current_dir(orig_cwd).unwrap();
 
         assert_eq!(found, vec![cwd_ctx, input_ctx], "input-specific dir wins (loads last)");
+    }
+
+    #[test]
+    fn out_dir_is_sibling_out_folder() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let input = dir.path().join("meeting.wav");
+        assert_eq!(out_dir_for_input(&input), dir.path().join("out"));
+    }
+
+    #[test]
+    fn out_dir_reuses_existing_directory() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let input = dir.path().join("meeting.wav");
+        fs::create_dir_all(dir.path().join("out")).unwrap();
+        assert_eq!(out_dir_for_input(&input), dir.path().join("out"));
+    }
+
+    #[test]
+    fn out_dir_disambiguates_when_a_stray_file_occupies_the_name() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let input = dir.path().join("meeting.wav");
+        fs::write(dir.path().join("out"), "not a directory").unwrap();
+        assert_eq!(out_dir_for_input(&input), dir.path().join("out-2"));
+    }
+
+    #[test]
+    fn out_dir_does_not_nest_when_input_already_lives_in_out() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let out = dir.path().join("out");
+        fs::create_dir_all(&out).unwrap();
+        let chained_input = out.join("meeting.prepared.wav");
+        assert_eq!(out_dir_for_input(&chained_input), out);
     }
 
     #[test]

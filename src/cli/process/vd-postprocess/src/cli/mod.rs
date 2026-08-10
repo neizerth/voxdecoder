@@ -1,5 +1,6 @@
 //! Commands for `vd-postprocess`.
 
+mod cloud_cmd;
 mod config_cmd;
 mod run;
 
@@ -15,6 +16,7 @@ pub use run::RunArgs;
 #[derive(Debug)]
 pub enum Command {
     Run(RunArgs),
+    Cloud(CloudArgs),
     Config(ConfigArgs),
 }
 
@@ -36,8 +38,36 @@ struct Root {
 enum RootCommand {
     /// Apply recipe graphs to named inputs
     Run(RunCli),
+    /// Run prompt-file-driven cloud postprocess (ADR 0022) on a transcript
+    Cloud(CloudCli),
     /// Show or change defaults
     Config(ConfigArgs),
+}
+
+#[derive(Debug, Clone, Parser)]
+pub struct CloudCli {
+    /// Transcript file to postprocess
+    #[arg(short = 'i', long = "input")]
+    pub input: PathBuf,
+    /// Prompt files folder (default: `<input_parent>/prompts`)
+    #[arg(long = "prompts")]
+    pub prompts: Option<PathBuf>,
+    /// Project root for local `voxdecoder.config.json` (provider config/credentials)
+    #[arg(short = 'w', long = "working-dir")]
+    pub working_dir: Option<PathBuf>,
+    #[arg(long = "json")]
+    pub json: bool,
+    #[arg(short = 'q', long = "quiet")]
+    pub quiet: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CloudArgs {
+    pub input: PathBuf,
+    pub prompts: Option<PathBuf>,
+    pub working_dir: Option<PathBuf>,
+    pub json: bool,
+    pub quiet: bool,
 }
 
 #[derive(Debug, Clone, Parser)]
@@ -153,6 +183,13 @@ where
     })?;
     match root.command {
         RootCommand::Run(cli) => Ok(Command::Run(validate_run(cli)?)),
+        RootCommand::Cloud(cli) => Ok(Command::Cloud(CloudArgs {
+            input: cli.input,
+            prompts: cli.prompts,
+            working_dir: cli.working_dir,
+            json: cli.json,
+            quiet: cli.quiet,
+        })),
         RootCommand::Config(c) => Ok(Command::Config(c)),
     }
 }
@@ -160,6 +197,7 @@ where
 pub fn dispatch(cmd: Command) -> Result<(), CliError> {
     match cmd {
         Command::Run(args) => run::execute(args),
+        Command::Cloud(args) => cloud_cmd::execute(args),
         Command::Config(args) => config_cmd::execute(args),
     }
 }
@@ -171,7 +209,7 @@ fn normalize_argv(mut args: Vec<OsString>) -> Vec<OsString> {
     let first = args.get(1).map(OsString::as_os_str);
     let known = matches!(
         first.and_then(OsStr::to_str),
-        Some("run" | "config" | "help" | "--help" | "-h" | "--version" | "-V")
+        Some("run" | "cloud" | "config" | "help" | "--help" | "-h" | "--version" | "-V")
     );
     if !known {
         args.insert(1, OsString::from("run"));

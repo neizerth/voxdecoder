@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "voxdecoder": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/target/release/vd-mcp"
+    }
+  }
+}

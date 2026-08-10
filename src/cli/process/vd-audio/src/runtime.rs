@@ -41,6 +41,7 @@ pub fn build_audio_request(
     working_dir: Option<&PathBuf>,
     overwrite: bool,
     no_ai: bool,
+    ignore_raw: bool,
 ) -> Value {
     let audio = match media {
         MediaRef::Path(p) => json!({ "path": p }),
@@ -56,6 +57,7 @@ pub fn build_audio_request(
         "working_dir": working_dir,
         "overwrite": overwrite,
         "no_ai": no_ai,
+        "no_raw": ignore_raw,
     })
 }
 
@@ -70,6 +72,7 @@ pub fn build_meeting_request(
     working_dir: Option<&PathBuf>,
     overwrite: bool,
     no_ai: bool,
+    ignore_raw: bool,
     extra_participants: Option<&AdditionalParticipants>,
     alignment_mode: Option<&str>,
 ) -> Value {
@@ -83,8 +86,15 @@ pub fn build_meeting_request(
         "working_dir": working_dir,
         "overwrite": overwrite,
     });
-    if no_ai {
-        req["options"] = json!({ "ai_clean_enabled": false });
+    if no_ai || ignore_raw {
+        let mut options = serde_json::Map::new();
+        if no_ai {
+            options.insert("ai_clean_enabled".into(), json!(false));
+        }
+        if ignore_raw {
+            options.insert("raw_copy_enabled".into(), json!(false));
+        }
+        req["options"] = Value::Object(options);
     }
     if let Some(extra) = extra_participants {
         req["meeting"] = json!({ "participants": participants_json(inputs_participant_count(&req), extra) });
@@ -654,6 +664,7 @@ mod tests {
             None,
             false,
             false,
+            false,
         );
         assert_eq!(req["engine"], "gigaam");
         assert_eq!(req["audio"]["path"], "test.wav");
@@ -672,6 +683,7 @@ mod tests {
             None,
             false,
             false,
+            false,
         );
         assert_eq!(req["audio"]["url"], "https://example.com/audio.mp3");
         assert!(req["audio"].get("path").is_none());
@@ -688,6 +700,7 @@ mod tests {
             Some(&PathBuf::from("./out")),
             None,
             true,
+            false,
             false,
         );
         assert_eq!(req["model"], "v3");
@@ -711,6 +724,7 @@ mod tests {
             None,
             false,
             false,
+            false,
             None,
             None,
         );
@@ -723,7 +737,7 @@ mod tests {
     fn build_meeting_request_with_alignment_mode() {
         let inputs = vec![json!({"role": "room", "path": "mix.wav"})];
         let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, false, None, Some("end"),
+            inputs, None, None, None, None, None, None, false, false, false, None, Some("end"),
         );
         assert_eq!(req["meeting"]["alignment"]["mode"], "end");
     }
@@ -749,6 +763,7 @@ mod tests {
             None,
             false,
             false,
+            false,
             Some(&extra),
             Some("start"),
         );
@@ -771,7 +786,7 @@ mod tests {
             named: Vec::new(),
         };
         let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, false, Some(&extra), None,
+            inputs, None, None, None, None, None, None, false, false, false, Some(&extra), None,
         );
         // 2 recorded + hint(5-7) = 7-9.
         assert_eq!(req["meeting"]["participants"]["expected"]["min"], 7);
@@ -802,7 +817,7 @@ mod tests {
             ],
         };
         let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, false, Some(&extra), None,
+            inputs, None, None, None, None, None, None, false, false, false, Some(&extra), None,
         );
         let known = req["meeting"]["participants"]["known"].as_array().unwrap();
         assert_eq!(known.len(), 2);
@@ -827,7 +842,7 @@ mod tests {
             }],
         };
         let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, false, Some(&extra), None,
+            inputs, None, None, None, None, None, None, false, false, false, Some(&extra), None,
         );
         let known = req["meeting"]["participants"]["known"].as_array().unwrap();
         assert!(known[0].get("constraints").is_none());

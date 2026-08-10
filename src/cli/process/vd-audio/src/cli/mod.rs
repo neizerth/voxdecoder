@@ -81,6 +81,11 @@ pub struct Cli {
     #[arg(long = "no-ai", global = true)]
     pub no_ai: bool,
 
+    /// Skip writing out/{stem}.raw.md (ADR 0023 Decision 1, on by default —
+    /// the deterministic pipeline's own result, before any AI touches it)
+    #[arg(long = "ignore-raw", global = true)]
+    pub ignore_raw: bool,
+
     /// Runtime transport (auto, tcp, socket)
     #[arg(long, global = true)]
     pub transport: Option<String>,

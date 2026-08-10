@@ -14,6 +14,17 @@ pub struct BuildOptions {
     /// drops the `fix-ai` step from the meeting pipeline entirely.
     #[serde(default = "default_true")]
     pub ai_clean_enabled: bool,
+    /// Prompt-file-driven cloud postprocess (ADR 0022) — **off by default**,
+    /// explicit opt-in (Decision 5: consent before sending a transcript to a
+    /// third-party API). `true` adds the step; it no-ops on its own when
+    /// `prompts/` next to the meeting output has nothing in it.
+    #[serde(default)]
+    pub cloud_postprocess: bool,
+    /// On by default. `false` skips writing `out/{stem}.raw.md` (ADR 0023
+    /// Decision 1) — the deterministic pipeline's own result, before any AI
+    /// touches it.
+    #[serde(default = "default_true")]
+    pub raw_copy_enabled: bool,
 }
 
 impl Default for BuildOptions {
@@ -22,6 +33,8 @@ impl Default for BuildOptions {
             executor: ExecutorOptions::default(),
             transcribe: TranscribeDefaults::default(),
             ai_clean_enabled: true,
+            cloud_postprocess: false,
+            raw_copy_enabled: true,
         }
     }
 }

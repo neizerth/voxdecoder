@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "test -x \"${CLAUDE_PLUGIN_ROOT}/target/release/vd-mcp\" || echo 'voxdecoder plugin: vd-mcp binary not built yet. Run: cargo build --release --workspace (from the voxdecoder checkout), then vdctl up.'"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -136,6 +136,15 @@ fn resolve_overwrite_for(
     .map_err(AudioError::Usage)
 }
 
+/// Output directory precedence (ADR 0023 Decision 4/5): explicit `-o`/`--output-dir`
+/// flag, then `vdctl config set output_dir <path>`, then omit (Runtime falls back to
+/// `out/` next to the input via `out_dir_for_input`).
+fn resolve_output_dir(cli: &Cli) -> Option<std::path::PathBuf> {
+    cli.output_dir
+        .clone()
+        .or_else(|| vd_audio::config::get_value("output_dir").map(std::path::PathBuf::from))
+}
+
 fn run_audio(
     cli: &Cli,
     endpoint: &vd_srv::api::Endpoint,
@@ -170,10 +179,11 @@ fn run_audio(
         cli.model.as_deref(),
         cli.device.as_deref(),
         docs.as_ref(),
-        cli.output_dir.as_ref(),
+        resolve_output_dir(cli).as_ref(),
         working_dir,
         overwrite,
         cli.no_ai,
+        cli.ignore_raw,
     );
     submit_and_report(cli, endpoint, "plan.audio", "audio", request)
 }
@@ -236,10 +246,11 @@ fn run_meeting(
         cli.model.as_deref(),
         cli.device.as_deref(),
         docs.as_ref(),
-        cli.output_dir.as_ref(),
+        resolve_output_dir(cli).as_ref(),
         working_dir,
         overwrite,
         cli.no_ai,
+        cli.ignore_raw,
         extra_participants.as_ref(),
         alignment_mode.map(|m| m.as_str()),
     );
@@ -282,10 +293,11 @@ fn run_batch(
             cli.model.as_deref(),
             cli.device.as_deref(),
             docs.as_ref(),
-            cli.output_dir.as_ref(),
+            resolve_output_dir(cli).as_ref(),
             working_dir,
             overwrite,
             cli.no_ai,
+            cli.ignore_raw,
         );
         submit_and_report(cli, endpoint, "plan.audio", "audio", request)?;
     }

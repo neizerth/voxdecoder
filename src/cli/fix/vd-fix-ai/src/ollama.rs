@@ -19,6 +19,17 @@ struct GenerateRequest<'a> {
     model: &'a str,
     prompt: &'a str,
     stream: bool,
+    options: GenerateOptions,
+}
+
+#[derive(Debug, Serialize)]
+struct GenerateOptions {
+    /// Keep edits local; high temperature invites paraphrase/summary.
+    temperature: f64,
+    /// Must be high enough to emit the full chunk, not a short synopsis.
+    num_predict: i32,
+    /// Match typical local Ollama `-c 4096` — avoids context-shift thrash.
+    num_ctx: i32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,9 +51,13 @@ impl OllamaClient {
     /// `host` like `http://localhost:11434` (no trailing slash).
     pub fn new(host: impl Into<String>) -> Self {
         let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(300))
+            // Per-chunk budget — a hung 8B call must not block for 10 minutes.
+            .timeout(Duration::from_secs(120))
             .build();
-        Self { host: host.into(), agent }
+        Self {
+            host: host.into(),
+            agent,
+        }
     }
 
     pub fn default_host() -> &'static str {
@@ -50,21 +65,36 @@ impl OllamaClient {
     }
 
     /// One-shot, non-streaming generation. Returns the model's full response text.
-    pub fn generate(&self, model: &str, prompt: &str) -> Result<String, OllamaError> {
+    /// `input_chars` sizes `num_predict` so a full chunk rewrite can fit.
+    pub fn generate(
+        &self,
+        model: &str,
+        prompt: &str,
+        input_chars: usize,
+    ) -> Result<String, OllamaError> {
         let url = format!("{}/api/generate", self.host);
-        let body = GenerateRequest { model, prompt, stream: false };
+        // Cyrillic ≈ 2–3 chars/token. Enough headroom to rewrite the chunk;
+        // too-low caps truncate mid-turn → accept_chunk rejects → wasted time.
+        let est_tokens = (input_chars as i32 * 2 / 5).max(1);
+        let num_predict = (est_tokens + 128).clamp(384, 1_400);
+        let body = GenerateRequest {
+            model,
+            prompt,
+            stream: false,
+            options: GenerateOptions {
+                temperature: 0.1,
+                num_predict,
+                num_ctx: 4096,
+            },
+        };
 
-        let resp = self
-            .agent
-            .post(&url)
-            .send_json(&body)
-            .map_err(|e| match e {
-                ureq::Error::Transport(t) => OllamaError::Unreachable(format!("{}: {t}", self.host)),
-                ureq::Error::Status(code, resp) => {
-                    let text = resp.into_string().unwrap_or_default();
-                    OllamaError::Backend(format!("HTTP {code}: {text}"))
-                }
-            })?;
+        let resp = self.agent.post(&url).send_json(&body).map_err(|e| match e {
+            ureq::Error::Transport(t) => OllamaError::Unreachable(format!("{}: {t}", self.host)),
+            ureq::Error::Status(code, resp) => {
+                let text = resp.into_string().unwrap_or_default();
+                OllamaError::Backend(format!("HTTP {code}: {text}"))
+            }
+        })?;
 
         let parsed: GenerateResponse = resp
             .into_json()
@@ -112,7 +142,7 @@ mod tests {
     fn generate_parses_response_field() {
         let host = mock_server(r#"{"response":"cleaned text","done":true}"#);
         let client = OllamaClient::new(host);
-        let out = client.generate("qwen2.5:3b", "prompt").unwrap();
+        let out = client.generate("qwen2.5:3b", "prompt", 100).unwrap();
         assert_eq!(out, "cleaned text");
     }
 
@@ -120,7 +150,7 @@ mod tests {
     fn generate_unreachable_host_is_a_clear_error() {
         // Nothing listening on this port.
         let client = OllamaClient::new("http://127.0.0.1:1");
-        let err = client.generate("m", "p").unwrap_err();
+        let err = client.generate("m", "p", 10).unwrap_err();
         assert!(matches!(err, OllamaError::Unreachable(_)));
     }
 

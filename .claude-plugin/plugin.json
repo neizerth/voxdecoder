@@ -1,0 +1,10 @@
+{
+  "name": "voxdecoder",
+  "displayName": "VoxDecoder",
+  "description": "Local-first audio/meeting transcription: vd-audio and vd-meeting skills, backed by the vd-mcp gateway talking to a local vd-srv Runtime.",
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": ["audio", "transcription", "meeting", "asr", "diarization"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json"
+}

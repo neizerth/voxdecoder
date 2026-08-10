@@ -1,8 +1,13 @@
 //! Config load / save.
 
 mod file;
+pub mod providers;
 
 pub use file::{load, save};
+pub use providers::{
+    env_var_name, global_config_path, load_providers, load_providers_from, local_config_path,
+    resolve_api_key, resolve_credential, ProviderConfig, ProvidersFile,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileConfig {

@@ -1,8 +1,12 @@
-//! Run logic: read → prompt → Ollama → write (in place by default, like every
-//! other `fix-*` stage in the chain).
+//! Run logic: read → chunk → prompt → Ollama → validate → write.
+//! Chunking + length/speaker checks stop the model from collapsing a long
+//! meeting into a one-paragraph meta-summary (ADR 0011: transcript stays a
+//! transcript).
 
 use std::path::{Path, PathBuf};
 
+use crate::chunk::{self, DEFAULT_MAX_CHARS};
+use crate::hygiene;
 use crate::ollama::{OllamaClient, OllamaError};
 use crate::prompt::{self, Strategy};
 
@@ -46,6 +50,8 @@ pub struct RunRequest {
     pub strategies: Vec<Strategy>,
     pub model: String,
     pub host: String,
+    /// When false, print `chunk i/n …` progress lines to stderr.
+    pub quiet: bool,
 }
 
 #[derive(Debug)]
@@ -69,16 +75,99 @@ pub fn run(req: &RunRequest) -> Result<RunOutcome, RunError> {
         return Err(RunError::OutputExists(output_path));
     }
 
-    let transcript = std::fs::read_to_string(&req.input)
-        .map_err(|e| RunError::Io(req.input.clone(), e))?;
+    let transcript =
+        std::fs::read_to_string(&req.input).map_err(|e| RunError::Io(req.input.clone(), e))?;
 
-    let prompt_text = prompt::build(&req.strategies, &transcript);
-    let client = OllamaClient::new(req.host.clone());
-    let cleaned = client.generate(&req.model, &prompt_text)?;
+    let cleaned = polish_transcript(
+        &transcript,
+        &req.strategies,
+        &req.model,
+        &req.host,
+        req.quiet,
+        Some(&output_path),
+    )?;
 
+    // Final write (also flushed incrementally during polish).
     std::fs::write(&output_path, &cleaned).map_err(|e| RunError::Io(output_path.clone(), e))?;
 
-    Ok(RunOutcome { output_path, char_count: cleaned.chars().count() })
+    Ok(RunOutcome {
+        output_path,
+        char_count: cleaned.chars().count(),
+    })
+}
+
+/// Chunk → generate → accept-or-keep-original → join.
+/// When `flush_to` is set, rewrite that path after every chunk so a long run
+/// does not lose all work if killed mid-way.
+fn polish_transcript(
+    transcript: &str,
+    strategies: &[Strategy],
+    model: &str,
+    host: &str,
+    quiet: bool,
+    flush_to: Option<&Path>,
+) -> Result<String, RunError> {
+    let chunks = chunk::chunk_transcript(transcript, DEFAULT_MAX_CHARS);
+    let total = chunks.len();
+    let client = OllamaClient::new(host.to_string());
+    let mut out = String::with_capacity(transcript.len());
+
+    for (i, piece) in chunks.into_iter().enumerate() {
+        if !quiet {
+            eprintln!(
+                "chunk {}/{} ({} chars)…",
+                i + 1,
+                total,
+                piece.chars().count()
+            );
+        }
+        let prompt_text = prompt::build(strategies, &piece);
+        let kept = match client.generate(model, &prompt_text, piece.chars().count()) {
+            Ok(raw) => {
+                let candidate = chunk::normalize_model_output(&raw);
+                if chunk::accept_chunk(&piece, &candidate) {
+                    if !quiet {
+                        eprintln!(
+                            "chunk {}/{} ok ({} → {} chars)",
+                            i + 1,
+                            total,
+                            piece.chars().count(),
+                            candidate.chars().count()
+                        );
+                    }
+                    candidate
+                } else {
+                    if !quiet {
+                        eprintln!(
+                            "chunk {}/{} rejected — keeping original ({} chars)",
+                            i + 1,
+                            total,
+                            piece.chars().count()
+                        );
+                    }
+                    piece.clone()
+                }
+            }
+            Err(e) => {
+                // Timeout / backend blip: keep original chunk, continue.
+                if !quiet {
+                    eprintln!("chunk {}/{} error ({e}) — keeping original", i + 1, total);
+                }
+                piece.clone()
+            }
+        };
+        // Mechanical hygiene always runs (model often leaves э-э / да-да / casing).
+        let polished = hygiene::apply(&kept);
+        out.push_str(&polished);
+        if !polished.ends_with('\n') && piece.ends_with('\n') {
+            out.push('\n');
+        }
+        if let Some(path) = flush_to {
+            std::fs::write(path, &out).map_err(|e| RunError::Io(path.to_path_buf(), e))?;
+        }
+    }
+
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -101,6 +190,7 @@ mod tests {
             strategies: vec![Strategy::MakeNatural],
             model: "m".into(),
             host: "http://127.0.0.1:1".into(),
+            quiet: true,
         };
         let err = run(&req).unwrap_err();
         assert!(matches!(err, RunError::MissingInput(_)));
@@ -118,6 +208,7 @@ mod tests {
             strategies: vec![],
             model: "m".into(),
             host: "http://127.0.0.1:1".into(),
+            quiet: true,
         };
         assert!(matches!(run(&req).unwrap_err(), RunError::NoStrategy));
     }
@@ -137,6 +228,7 @@ mod tests {
             strategies: vec![Strategy::MakeNatural],
             model: "m".into(),
             host: "http://127.0.0.1:1".into(),
+            quiet: true,
         };
         assert!(matches!(run(&req).unwrap_err(), RunError::OutputExists(_)));
     }

@@ -27,9 +27,15 @@ steps:
   - use: fix-disfluency
   - use: fix-terms
   - use: fix-layout
+  - use: snapshot-output
+    options:
+      label: raw
   - use: fix-ai
     options:
       strategies:
         - make-natural
         - remove-fillers
     resource: llm
+  - use: snapshot-output
+    options:
+      label: ai

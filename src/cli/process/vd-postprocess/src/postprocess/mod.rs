@@ -13,9 +13,9 @@ pub use executor::{
 pub use recipe::RecipeDoc;
 pub use result::{DerivedArtifact, PostprocessResult, RecipeResult};
 pub use runner::{
-    resolve_provider, resolve_runner, validate_provider_type, validate_runner_type,
-    ExecutionProvider, ExecutionProviderSpec, ExecutionRunner, ProviderInvoke, RunnerInvoke,
-    RunnerSpec,
+    resolve_provider, resolve_runner, resolve_runner_with_credential, validate_provider_type,
+    validate_runner_type, ExecutionProvider, ExecutionProviderSpec, ExecutionRunner,
+    ProviderInvoke, RunnerInvoke, RunnerSpec,
 };
 
 #[derive(Debug, thiserror::Error)]

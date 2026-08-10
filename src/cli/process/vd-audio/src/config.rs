@@ -77,6 +77,14 @@ pub fn get(key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Read a single string-valued config key without printing — for callers
+/// that need the value itself (e.g. resolving a CLI flag's default from a
+/// persisted `vdctl config set` value). `None` when unset or non-string.
+pub fn get_value(key: &str) -> Option<String> {
+    let cfg = load_config().ok()?;
+    cfg.get(key)?.as_str().map(str::to_string)
+}
+
 /// Set config key to value.
 pub fn set(key: &str, value: &str) -> Result<(), String> {
     let mut cfg = load_config()?;

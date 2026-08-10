@@ -241,6 +241,16 @@ pub enum Capability {
     /// own capability/binary (`vd-fix-ai`), never in `default_job()`'s static
     /// pipeline unless explicitly requested.
     FixAi,
+    /// Prompt-file-driven cloud postprocess (ADR 0022) — `vd-postprocess
+    /// cloud`, no-op when the input's `prompts/` folder doesn't exist or is
+    /// empty (checked at execution time, not planning time — the folder can
+    /// be dropped in after the Job is planned).
+    CloudPostprocess,
+    /// Copies its input into `out/{stem}.{options.label}.md` and passes the
+    /// input through unchanged (ADR 0023 Decision 1) — used for the
+    /// `.raw.md` snapshot (pre-AI, on by default) and the `.ai.md` snapshot
+    /// (post Tier 2, only when that ran).
+    SnapshotOutput,
 }
 
 impl Capability {
@@ -260,6 +270,8 @@ impl Capability {
             Self::Postprocess => "postprocess",
             Self::ImportUrl => "import-url",
             Self::FixAi => "fix-ai",
+            Self::CloudPostprocess => "cloud-postprocess",
+            Self::SnapshotOutput => "snapshot-output",
         }
     }
 
@@ -277,7 +289,9 @@ impl Capability {
             | Self::FixTerms
             | Self::FixLayout
             | Self::FixOverlap
-            | Self::FixAi => "transcript",
+            | Self::FixAi
+            | Self::CloudPostprocess
+            | Self::SnapshotOutput => "transcript",
             Self::PrepareContext => "assets",
             Self::Diarize => "timeline",
             Self::MeetingMerge => "meeting",

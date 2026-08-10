@@ -38,17 +38,20 @@ pub fn resolve_overwrite<R: BufRead, W: Write>(
     prompt_overwrite(&leftovers, input, output)
 }
 
-/// Scan media folders (+ `.voxdecoder/work/`) and working_dir for prior-run artifacts.
+/// Scan media folders (+ `out/` — ADR 0023 — and the legacy `.voxdecoder/work/`)
+/// and working_dir for prior-run artifacts.
 pub fn find_leftovers(media: &[PathBuf], working_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     for path in media {
         if let Some(parent) = path.parent() {
             push_unique(&mut dirs, parent.to_path_buf());
+            push_unique(&mut dirs, parent.join("out"));
             push_unique(&mut dirs, parent.join(".voxdecoder/work"));
         }
     }
     if let Some(wd) = working_dir {
         push_unique(&mut dirs, wd.to_path_buf());
+        push_unique(&mut dirs, wd.join("out"));
         push_unique(&mut dirs, wd.join(".voxdecoder/work"));
     }
 
@@ -93,6 +96,9 @@ pub fn is_leftover_name(name: &str, media_stems: &[String]) -> bool {
         || lower.ends_with(".timemap.json")
         || lower.ends_with(".segments.json")
         || lower.ends_with(".fixed.txt")
+        || lower.ends_with(".raw.md")
+        || lower.ends_with(".ai.md")
+        || lower.ends_with(".deduped.json")
         || lower == "meeting.json"
         || lower == "meeting.md"
         || (lower.starts_with("meeting_")
@@ -186,6 +192,20 @@ mod tests {
         std::fs::write(&meeting, b"{}").unwrap();
         let prepared = dir.path().join("room.prepared.wav");
         std::fs::write(&prepared, b"x").unwrap();
+
+        let found = find_leftovers(&[media], None);
+        assert_eq!(found.len(), 2, "{found:?}");
+    }
+
+    #[test]
+    fn find_leftovers_scans_out_dir() {
+        let dir = tempdir().unwrap();
+        let media = dir.path().join("room.mp3");
+        std::fs::write(&media, b"x").unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("meeting.raw.md"), b"raw").unwrap();
+        std::fs::write(out.join("meeting.ai.md"), b"ai").unwrap();
 
         let found = find_leftovers(&[media], None);
         assert_eq!(found.len(), 2, "{found:?}");

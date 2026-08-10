@@ -1,0 +1,14 @@
+{
+  "name": "voxdecoder-plugins",
+  "description": "Local-first audio/meeting transcription — vd-audio and vd-meeting skills backed by the vd-mcp gateway.",
+  "owner": {
+    "name": "Voxdecoder"
+  },
+  "plugins": [
+    {
+      "name": "voxdecoder",
+      "source": ".",
+      "description": "vd-audio / vd-meeting skills + vd-mcp gateway (requires the Rust binaries to be built first — see README)"
+    }
+  ]
+}

@@ -12,7 +12,12 @@ use super::helpers::{
 use super::{bin, fixture, with_isolation};
 
 fn find_output_file(work_dir: &Path, filename: &str) -> Option<std::path::PathBuf> {
-    // Try cache first (using VD_HOME, usually work_dir/cache)
+    // ADR 0023 Decision 2: default location is now out/, sibling to the input.
+    let out = work_dir.join("out").join(filename);
+    if out.exists() {
+        return Some(out);
+    }
+    // Try cache first (using VD_HOME, usually work_dir/cache) — pre-ADR-0023 default.
     let cache_root = work_dir.join("cache");
     if cache_root.exists() {
         if let Ok(cache_entries) = std::fs::read_dir(&cache_root) {
@@ -26,7 +31,7 @@ fn find_output_file(work_dir: &Path, filename: &str) -> Option<std::path::PathBu
             }
         }
     }
-    // Fallback: old location
+    // Fallback: even older location.
     let fallback = work_dir.join(".voxdecoder/work").join(filename);
     if fallback.exists() {
         return Some(fallback);
@@ -65,7 +70,7 @@ fn run_fix_only() {
     cmd.arg(job).arg("-q").assert().success();
 
     let fixed = find_output_file(dir.path(), "sample.fixed.txt")
-        .unwrap_or_else(|| dir.path().join(".voxdecoder/work/sample.fixed.txt"));
+        .unwrap_or_else(|| dir.path().join("out/sample.fixed.txt"));
     assert!(
         fixed.exists(),
         "expected {} after fix chain",
@@ -135,7 +140,7 @@ fn run_diarize_stub() {
     cmd.arg(&job).arg("-q").assert().success();
 
     let out = find_output_file(dir.path(), "meeting.diarization.json")
-        .unwrap_or_else(|| dir.path().join(".voxdecoder/work/meeting.diarization.json"));
+        .unwrap_or_else(|| dir.path().join("out/meeting.diarization.json"));
     assert!(out.exists(), "expected {}", out.display());
 }
 

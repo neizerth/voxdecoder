@@ -129,6 +129,221 @@ pub fn resolve_provider(spec: &RunnerSpec) -> Result<Box<dyn ExecutionRunner>, P
     resolve_runner(spec)
 }
 
+/// Real cloud runners (ADR 0022) — `resolve_runner` stays untouched (the
+/// job-file/recipe-graph path has no credential to give it yet); this is the
+/// entry point for the prompt-file flow, which resolves a credential via
+/// `config::providers` before calling here. Falls back to `resolve_runner`'s
+/// existing `Unavailable` behavior when no `api_key` is supplied, or for any
+/// type this ADR hasn't wired real HTTP for.
+pub fn resolve_runner_with_credential(
+    spec: &RunnerSpec,
+    api_key: Option<&str>,
+) -> Result<Box<dyn ExecutionRunner>, PostprocessError> {
+    let t = if spec.r#type.is_empty() { "stub" } else { spec.r#type.as_str() };
+    validate_runner_type(t)?;
+    let Some(api_key) = api_key else {
+        return resolve_runner(spec);
+    };
+    match t {
+        "openai" => Ok(Box::new(OpenAiRunner {
+            api_key: api_key.to_string(),
+            model: spec.model.clone().unwrap_or_else(|| "gpt-4o-mini".into()),
+            url: spec
+                .url
+                .clone()
+                .unwrap_or_else(|| "https://api.openai.com/v1/chat/completions".into()),
+        })),
+        "anthropic" => Ok(Box::new(AnthropicRunner {
+            api_key: api_key.to_string(),
+            model: spec.model.clone().unwrap_or_else(|| "claude-3-5-sonnet-latest".into()),
+            url: spec
+                .url
+                .clone()
+                .unwrap_or_else(|| "https://api.anthropic.com/v1/messages".into()),
+        })),
+        "gigachat" => {
+            // GigaChat's chat endpoint only accepts a short-lived Bearer
+            // access token, never the static "Authorization key" a user
+            // actually holds — so `api_key` here is that static key, and
+            // GigaChatRunner does the OAuth2 client-credentials exchange
+            // itself before every call (token isn't cached: prompt-chain
+            // steps are infrequent, not high-QPS, so a fresh exchange per
+            // call is simpler and safer than a stale-token race).
+            let oauth_url = spec
+                .options
+                .get("oauth_url")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    "https://ngw.devices.sberbank.ru:9443/api/v2/oauth".into()
+                });
+            let scope = spec
+                .options
+                .get("scope")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| "GIGACHAT_API_PERS".into());
+            Ok(Box::new(GigaChatRunner {
+                auth_key: api_key.to_string(),
+                oauth_url,
+                scope,
+                model: spec.model.clone().unwrap_or_else(|| "GigaChat".into()),
+                url: spec
+                    .url
+                    .clone()
+                    .unwrap_or_else(|| "https://gigachat.devices.sberbank.ru/api/v1/chat/completions".into()),
+            }))
+        }
+        _ => resolve_runner(spec),
+    }
+}
+
+fn http_post_json(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, PostprocessError> {
+    let mut req = ureq::post(url);
+    for (k, v) in headers {
+        req = req.set(k, v);
+    }
+    let resp = req
+        .send_json(body)
+        .map_err(|e| PostprocessError::Other(format!("{url}: {e}")))?;
+    resp.into_json()
+        .map_err(|e| PostprocessError::Other(format!("{url}: invalid JSON response: {e}")))
+}
+
+fn write_all_outputs(req: &RunnerInvoke<'_>, text: &str) -> Result<(), PostprocessError> {
+    for path in req.output_paths {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| PostprocessError::Other(e.to_string()))?;
+        }
+        fs::write(path, text)
+            .map_err(|e| PostprocessError::Other(format!("write {}: {e}", path.display())))?;
+    }
+    Ok(())
+}
+
+struct OpenAiRunner {
+    api_key: String,
+    model: String,
+    url: String,
+}
+
+impl ExecutionRunner for OpenAiRunner {
+    fn execute(&self, req: &RunnerInvoke<'_>) -> Result<(), PostprocessError> {
+        let body = serde_json::json!({
+            "model": self.model,
+            "messages": [{"role": "user", "content": req.rendered_body}],
+        });
+        let auth = format!("Bearer {}", self.api_key);
+        let resp = http_post_json(&self.url, &[("Authorization", &auth)], &body)?;
+        let text = resp
+            .pointer("/choices/0/message/content")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| PostprocessError::Other(format!("openai: unexpected response shape: {resp}")))?;
+        write_all_outputs(req, text)
+    }
+}
+
+struct AnthropicRunner {
+    api_key: String,
+    model: String,
+    url: String,
+}
+
+impl ExecutionRunner for AnthropicRunner {
+    fn execute(&self, req: &RunnerInvoke<'_>) -> Result<(), PostprocessError> {
+        let body = serde_json::json!({
+            "model": self.model,
+            "max_tokens": 4096,
+            "messages": [{"role": "user", "content": req.rendered_body}],
+        });
+        let resp = http_post_json(
+            &self.url,
+            &[
+                ("x-api-key", self.api_key.as_str()),
+                ("anthropic-version", "2023-06-01"),
+            ],
+            &body,
+        )?;
+        let text = resp
+            .pointer("/content/0/text")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| PostprocessError::Other(format!("anthropic: unexpected response shape: {resp}")))?;
+        write_all_outputs(req, text)
+    }
+}
+
+struct GigaChatRunner {
+    /// The static "Authorization key" from Sber's console (base64
+    /// `client_id:client_secret`) — never sent to the chat endpoint
+    /// directly, only used to mint a Bearer token per call.
+    auth_key: String,
+    oauth_url: String,
+    scope: String,
+    model: String,
+    url: String,
+}
+
+/// OAuth2 client-credentials exchange: static Authorization key → short-lived
+/// Bearer access token. Real GigaChat deployments commonly sit behind a
+/// Russian-CA TLS chain (Minzdrav/Sber root) that isn't in most default trust
+/// stores — an unverified TLS handshake here is a live-environment detail
+/// this code can't account for without a real endpoint to test against; if
+/// it fails with a TLS error, that's the likely cause, not a bug in the
+/// request shape itself.
+fn gigachat_oauth_token(oauth_url: &str, auth_key: &str, scope: &str) -> Result<String, PostprocessError> {
+    let rq_uid = format!(
+        "{:x}-{:x}-{:x}-{:x}-{:x}",
+        rand_u64(),
+        rand_u64() & 0xffff,
+        rand_u64() & 0xffff,
+        rand_u64() & 0xffff,
+        rand_u64() & 0xffff_ffff_ffff
+    );
+    let auth = format!("Basic {auth_key}");
+    let resp = ureq::post(oauth_url)
+        .set("Authorization", &auth)
+        .set("RqUID", &rq_uid)
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send_form(&[("scope", scope)])
+        .map_err(|e| PostprocessError::Other(format!("gigachat oauth {oauth_url}: {e}")))?;
+    let v: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| PostprocessError::Other(format!("gigachat oauth: invalid JSON response: {e}")))?;
+    v.get("access_token")
+        .and_then(|t| t.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| PostprocessError::Other(format!("gigachat oauth: no access_token in response: {v}")))
+}
+
+/// Good enough entropy for an `RqUID` (GigaChat just wants a unique-looking
+/// UUID-shaped string per request, not a cryptographic guarantee).
+fn rand_u64() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let seed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64;
+    seed ^ (seed.rotate_left(17)) ^ (std::process::id() as u64)
+}
+
+impl ExecutionRunner for GigaChatRunner {
+    fn execute(&self, req: &RunnerInvoke<'_>) -> Result<(), PostprocessError> {
+        let access_token = gigachat_oauth_token(&self.oauth_url, &self.auth_key, &self.scope)?;
+        let body = serde_json::json!({
+            "model": self.model,
+            "messages": [{"role": "user", "content": req.rendered_body}],
+        });
+        let auth = format!("Bearer {access_token}");
+        let resp = http_post_json(&self.url, &[("Authorization", &auth)], &body)?;
+        let text = resp
+            .pointer("/choices/0/message/content")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| PostprocessError::Other(format!("gigachat: unexpected response shape: {resp}")))?;
+        write_all_outputs(req, text)
+    }
+}
+
 struct StubRunner {
     model: Option<String>,
 }
@@ -182,5 +397,171 @@ fn stub_body(
              {rendered}\n",
             out.artifact
         )
+    }
+}
+
+#[cfg(test)]
+mod cloud_runner_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    /// Minimal single-request mock server (same pattern as vd-fix-ai's Ollama
+    /// client tests): reads one HTTP request, ignores its content, replies
+    /// with `body` as a 200 JSON response.
+    fn mock_server(body: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut content_length: usize = 0;
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        content_length = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                // Drain the request body fully before responding — an
+                // unread body can trigger a TCP RST under load and surface
+                // as a spurious client-side read error.
+                let mut drained = vec![0u8; content_length];
+                let _ = std::io::Read::read_exact(&mut reader, &mut drained);
+
+                let mut writer = stream;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = writer.write_all(response.as_bytes());
+                let _ = writer.flush();
+                let _ = writer.shutdown(std::net::Shutdown::Write);
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    fn invoke_and_write<'a>(
+        runner: &dyn ExecutionRunner,
+        rendered_body: &'a str,
+        output_path: &'a std::path::Path,
+    ) {
+        let outputs = vec![RecipeOutput {
+            artifact: "out".into(),
+            path: None,
+            r#type: None,
+            mime: None,
+            schema: None,
+        }];
+        let output_paths = vec![output_path.to_path_buf()];
+        let variables = BTreeMap::new();
+        let req = RunnerInvoke {
+            rendered_body,
+            outputs: &outputs,
+            output_paths: &output_paths,
+            variables: &variables,
+        };
+        runner.execute(&req).unwrap();
+    }
+
+    #[test]
+    fn openai_runner_parses_chat_completions_response() {
+        let url = mock_server(
+            r#"{"choices":[{"message":{"content":"cleaned text"}}]}"#,
+        );
+        let runner = OpenAiRunner {
+            api_key: "sk-test".into(),
+            model: "gpt-4o-mini".into(),
+            url: format!("{url}/v1/chat/completions"),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.md");
+        invoke_and_write(&runner, "raw transcript", &out);
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "cleaned text");
+    }
+
+    #[test]
+    fn anthropic_runner_parses_messages_response() {
+        let url = mock_server(r#"{"content":[{"type":"text","text":"cleaned text"}]}"#);
+        let runner = AnthropicRunner {
+            api_key: "sk-ant-test".into(),
+            model: "claude-3-5-sonnet-latest".into(),
+            url: format!("{url}/v1/messages"),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.md");
+        invoke_and_write(&runner, "raw transcript", &out);
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "cleaned text");
+    }
+
+    #[test]
+    fn gigachat_runner_does_oauth_exchange_then_parses_chat_completions_response() {
+        let oauth_url = mock_server(r#"{"access_token":"minted-token","expires_at":9999999999}"#);
+        let chat_url = mock_server(r#"{"choices":[{"message":{"content":"cleaned text"}}]}"#);
+        let runner = GigaChatRunner {
+            auth_key: "authkey".into(),
+            oauth_url: format!("{oauth_url}/api/v2/oauth"),
+            scope: "GIGACHAT_API_PERS".into(),
+            model: "GigaChat".into(),
+            url: format!("{chat_url}/chat/completions"),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.md");
+        invoke_and_write(&runner, "raw transcript", &out);
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "cleaned text");
+    }
+
+    #[test]
+    fn openai_runner_unreachable_host_is_a_clear_error() {
+        let runner = OpenAiRunner {
+            api_key: "sk-test".into(),
+            model: "gpt-4o-mini".into(),
+            url: "http://127.0.0.1:1".into(),
+        };
+        let outputs = vec![RecipeOutput {
+            artifact: "out".into(),
+            path: None,
+            r#type: None,
+            mime: None,
+            schema: None,
+        }];
+        let output_paths = vec![std::path::PathBuf::from("/tmp/never-written.md")];
+        let variables = BTreeMap::new();
+        let req = RunnerInvoke {
+            rendered_body: "x",
+            outputs: &outputs,
+            output_paths: &output_paths,
+            variables: &variables,
+        };
+        assert!(runner.execute(&req).is_err());
+    }
+
+    #[test]
+    fn resolve_runner_with_credential_falls_back_without_api_key() {
+        let spec = RunnerSpec::with_type("openai");
+        match resolve_runner_with_credential(&spec, None) {
+            Err(PostprocessError::Unavailable(_)) => {}
+            other => panic!("expected Unavailable, got {}", other.is_ok()),
+        }
+    }
+
+    #[test]
+    fn resolve_runner_with_credential_gigachat_builds_with_default_endpoints() {
+        let spec = RunnerSpec::with_type("gigachat");
+        assert!(resolve_runner_with_credential(&spec, Some("authkey")).is_ok());
+    }
+
+    #[test]
+    fn resolve_runner_with_credential_builds_openai_runner_with_api_key() {
+        let mut spec = RunnerSpec::with_type("openai");
+        spec.model = Some("gpt-4o".into());
+        let runner = resolve_runner_with_credential(&spec, Some("sk-test"));
+        assert!(runner.is_ok());
     }
 }

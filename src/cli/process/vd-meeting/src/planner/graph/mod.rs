@@ -96,9 +96,23 @@ pub fn build_job(resolved: &ResolvedMeeting, options: &BuildOptions) -> Result<J
         "meeting"
     };
 
+    // ADR 0023 Decision 1: out/{stem}.raw.md — pre-AI, on by default.
+    if options.raw_copy_enabled {
+        root.push(append_snapshot(last_merge_id, "raw").into());
+    }
+
     // ADR 0020 Tier 2: generative style-polish on the final merged transcript.
-    if options.ai_clean_enabled {
+    let last_step_id = if options.ai_clean_enabled {
         root.push(append_fix_ai(options, last_merge_id).into());
+        root.push(append_snapshot("meeting.ai", "ai").into());
+        "meeting.ai"
+    } else {
+        last_merge_id
+    };
+
+    // ADR 0022: prompt-file-driven cloud postprocess — off by default, explicit opt-in.
+    if options.cloud_postprocess {
+        root.push(append_cloud_postprocess(options, last_step_id).into());
     }
 
     let context = if resolved.has_context {
@@ -150,7 +164,11 @@ pub fn build_job(resolved: &ResolvedMeeting, options: &BuildOptions) -> Result<J
         },
         continue_on_error: options.executor.continue_on_error,
         max_parallel: options.executor.max_parallel.or(Some(4)),
-        resources: default_meeting_resources(&options.executor.resources, options.ai_clean_enabled),
+        resources: default_meeting_resources(
+            &options.executor.resources,
+            options.ai_clean_enabled,
+            options.cloud_postprocess,
+        ),
         steps: root,
     })
 }
@@ -158,6 +176,7 @@ pub fn build_job(resolved: &ResolvedMeeting, options: &BuildOptions) -> Result<J
 fn default_meeting_resources(
     explicit: &std::collections::BTreeMap<String, u32>,
     ai_clean_enabled: bool,
+    cloud_postprocess: bool,
 ) -> std::collections::BTreeMap<String, u32> {
     let mut resources = explicit.clone();
     #[cfg(target_os = "macos")]
@@ -167,6 +186,9 @@ fn default_meeting_resources(
     }
     if ai_clean_enabled {
         resources.entry("llm".into()).or_insert(1);
+    }
+    if cloud_postprocess {
+        resources.entry("cloud_llm".into()).or_insert(1);
     }
     resources
 }
@@ -296,6 +318,31 @@ fn append_fix_ai(options: &BuildOptions, depends_on: &str) -> Step {
         ArgValue::Strings(vec!["make-natural".into(), "remove-fillers".into()]),
     );
     step.options = opts;
+    step
+}
+
+/// `out/{stem}.{label}.md` snapshot (ADR 0023 Decision 1) — pure copy, passes
+/// its input through unchanged. `label` is `"raw"` or `"ai"`; step id is
+/// namespaced by label to avoid colliding with `meeting.ai` (the `fix-ai`
+/// step itself) or with each other.
+fn append_snapshot(depends_on: &str, label: &str) -> Step {
+    let mut step = Step::new(Capability::SnapshotOutput);
+    step.id = Some(format!("meeting.snapshot.{label}"));
+    step.inputs = vec![depends_on.into()];
+    let mut opts = std::collections::BTreeMap::new();
+    opts.insert("label".into(), ArgValue::String(label.into()));
+    step.options = opts;
+    step
+}
+
+/// Prompt-file-driven cloud postprocess (ADR 0022) on the final transcript
+/// (after Tier 2 AI-clean when that ran, else straight after merge/dedup).
+fn append_cloud_postprocess(options: &BuildOptions, depends_on: &str) -> Step {
+    let mut step = Step::new(Capability::CloudPostprocess);
+    step.id = Some("meeting.cloud".into());
+    step.inputs = vec![depends_on.into()];
+    step.resource = Some("cloud_llm".into());
+    step.options = overwrite_opt(options);
     step
 }
 

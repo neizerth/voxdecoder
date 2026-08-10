@@ -62,6 +62,7 @@ fn main() -> std::process::ExitCode {
         strategies,
         model: cli.model.clone(),
         host,
+        quiet: cli.quiet,
     };
 
     match run(&req) {

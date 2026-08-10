@@ -6,6 +6,30 @@ Three complementary executors — filter graph, capability DAG, recipe graph —
 
 License: [MIT](LICENSE)
 
+## Claude Code plugin
+
+This repo is its own [Claude Code plugin marketplace](.claude-plugin/marketplace.json) — one plugin (`voxdecoder`) bundling the `vd-audio`/`vd-meeting` skills and the `vd-mcp` gateway.
+
+**Prerequisite — build the Runtime first** (the plugin mechanism registers skills/MCP config, it does not compile anything):
+
+```bash
+git clone <this repo>
+cd voxdecoder
+cargo build --release --workspace
+vdctl up   # starts vd-srv; see docs/adr/0018-vd-audio-unified-runtime-entrypoint.md
+```
+
+Then, in Claude Code:
+
+```
+/plugin marketplace add /path/to/voxdecoder     # or a git URL once published
+/plugin install voxdecoder@voxdecoder-plugins
+```
+
+A `SessionStart` hook checks `target/release/vd-mcp` exists and reminds you to build if not.
+
+**Known caveat:** `skills/vd-audio/skill.md` and `skills/vd-meeting/skill.md` are lowercase — `vdctl`'s own skill-sync tooling (`src/cli/manage/vdctl/src/skills/mod.rs`, `SKILL_FILE = "skill.md"`) depends on that exact name across several IDE-adapter integrations, so they weren't renamed to match the `SKILL.md` convention used in some plugin docs/examples. Works today on case-insensitive filesystems (macOS, Windows); unverified on case-sensitive ones (Linux) — check before relying on the plugin path there.
+
 ## Architecture
 
 ```text

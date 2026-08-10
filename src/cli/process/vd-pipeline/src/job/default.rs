@@ -32,6 +32,16 @@ pub struct DefaultJobArgs {
     /// On by default. `--no-ai` (vd-audio) / equivalent flag turns this off,
     /// dropping the `fix-ai` step from the pipeline entirely.
     pub ai_clean_enabled: bool,
+    /// Prompt-file-driven cloud postprocess (ADR 0022) — **off by default**,
+    /// explicit opt-in only (Decision 5: consent required before sending a
+    /// transcript to a third-party API, unlike Tier 2's local-only default-on
+    /// Ollama pass). The step itself no-ops when `prompts/` has nothing in it.
+    pub cloud_postprocess: bool,
+    /// On by default. `--ignore-raw` (vd-audio) turns this off. Writes
+    /// `out/{stem}.raw.md` — the deterministic pipeline's own result, before
+    /// any AI touches it (ADR 0023 Decision 1) — regardless of whether Tier 2
+    /// / cloud postprocess also run.
+    pub raw_copy_enabled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -178,6 +188,10 @@ pub fn default_job(args: &DefaultJobArgs) -> Job {
         .into(),
     );
 
+    if args.raw_copy_enabled {
+        steps.push(Step { options: snapshot_opts("raw"), ..Step::new(Capability::SnapshotOutput) }.into());
+    }
+
     let mut resources = BTreeMap::new();
     if args.ai_clean_enabled {
         let ai = args.ai_clean.clone().unwrap_or_default();
@@ -201,6 +215,18 @@ pub fn default_job(args: &DefaultJobArgs) -> Job {
             .into(),
         );
         resources.insert("llm".into(), 1);
+        steps.push(Step { options: snapshot_opts("ai"), ..Step::new(Capability::SnapshotOutput) }.into());
+    }
+    if args.cloud_postprocess {
+        steps.push(
+            Step {
+                options: overwrite_opts(args.overwrite),
+                resource: Some("cloud_llm".into()),
+                ..Step::new(Capability::CloudPostprocess)
+            }
+            .into(),
+        );
+        resources.insert("cloud_llm".into(), 1);
     }
 
     Job {
@@ -250,5 +276,11 @@ fn overwrite_opts(overwrite: bool) -> BTreeMap<String, ArgValue> {
     if overwrite {
         o.insert("overwrite".into(), ArgValue::Bool(true));
     }
+    o
+}
+
+fn snapshot_opts(label: &str) -> BTreeMap<String, ArgValue> {
+    let mut o = BTreeMap::new();
+    o.insert("label".into(), ArgValue::String(label.into()));
     o
 }

@@ -104,6 +104,8 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
             overwrite: args.overwrite,
             ai_clean: None,
             ai_clean_enabled: true,
+            cloud_postprocess: false,
+            raw_copy_enabled: true,
         })
     };
 

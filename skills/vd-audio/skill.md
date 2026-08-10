@@ -78,12 +78,16 @@ If both a file and a URL appear, ask which one to use (XOR InputSource).
    1. **Use it** (default) → omit `no_ai` / pass `no_ai: false`
    2. **Skip it** (deterministic cleanup only, faster, more literal) → `no_ai: true`
    Name the model when asking, so the user knows what's actually running. Skip this question if the user already said "no AI" / «без ИИ» / similar anywhere earlier in the conversation — just pass `no_ai: true` directly.
-5. **Prior run / leftovers** — if `*.prepared.*` / `*.fixed.txt` (or similar) already exist next to the media (or under `.voxdecoder/work/`), ask before execute (**Choices UX**):
+5. **Cloud postprocess** (ADR 0022, off by default) — if a `prompts/` folder exists next to the media with one or more `<n>.<provider>.md` / `<name>.<provider>.md` files, ask **explicitly** before using it — this is different from step 4: it sends the transcript to a third-party API (OpenAI / Anthropic / GigaChat), not a local model. State plainly what's about to happen ("this will send the transcript to OpenAI"), as a **numbered choice**:
+   1. **Skip it** (default) → omit `cloud_postprocess` / pass `false`
+   2. **Use it** → `cloud_postprocess: true`
+   Never default to "use it" — this needs a real yes, not silence. If there's no `prompts/` folder (or it's empty), skip this question entirely — nothing to offer.
+6. **Prior run / leftovers** — if `*.prepared.*` / `*.fixed.txt` (or similar) already exist next to the media (or under `.voxdecoder/work/`), ask before execute (**Choices UX**):
    1. **Overwrite / reprocess from scratch** → `overwrite: true` (default when the user asked to re-run / «заново» / after bad quality)
    2. **Continue / reuse existing intermediates** → omit `overwrite` or `overwrite: false`
    Same choice if a Job fails with `output already exists` / `AlreadyExists`.
-6. Confirm run with a short summary that includes the **absolute output path**, plus numbered **Start / Cancel** (or equivalent). Call `process_audio` with `execute: true` only after they confirm. When using the default, **omit** `speed`. Pass `overwrite: true` only when chosen. Set `output_dir` to the conversation project root (see **Artifact output location**). On macOS you do not need to set `device` — the Runtime defaults to Metal.
-7. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
+7. Confirm run with a short summary that includes the **absolute output path**, plus numbered **Start / Cancel** (or equivalent). Call `process_audio` with `execute: true` only after they confirm. When using the default, **omit** `speed`. Pass `overwrite: true` only when chosen. Set `output_dir` to the conversation project root (see **Artifact output location**). On macOS you do not need to set `device` — the Runtime defaults to Metal.
+8. Follow the **Runtime Contract** below for status, artifacts, cancellation, failures, and recovery.
 
 ## Artifact output location
 
