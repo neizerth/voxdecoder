@@ -6,9 +6,11 @@
 use std::path::{Path, PathBuf};
 
 use crate::chunk::{self, DEFAULT_MAX_CHARS};
+use crate::gigachat::{GigaChatClient, GigaChatError};
 use crate::hygiene;
 use crate::ollama::{OllamaClient, OllamaError};
 use crate::prompt::{self, Strategy};
+use vd_progress::{Progress, ProgressEvent};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -20,6 +22,8 @@ pub enum RunError {
     OutputExists(PathBuf),
     #[error(transparent)]
     Ollama(#[from] OllamaError),
+    #[error(transparent)]
+    GigaChat(#[from] GigaChatError),
     #[error("--strategy requires at least one value")]
     NoStrategy,
 }
@@ -30,8 +34,24 @@ impl RunError {
             Self::MissingInput(_) => 3,
             Self::OutputExists(_) => 3,
             Self::Io(..) => 1,
-            Self::Ollama(_) => 4,
+            Self::Ollama(_) | Self::GigaChat(_) => 4,
             Self::NoStrategy => 2,
+        }
+    }
+}
+
+/// One backend, pre-built by the caller (credential/config resolution is
+/// fallible and belongs before entering the polish loop, not inside it).
+pub enum Backend {
+    Ollama(OllamaClient),
+    GigaChat(GigaChatClient),
+}
+
+impl Backend {
+    fn generate(&self, model: &str, prompt: &str, input_chars: usize) -> Result<String, RunError> {
+        match self {
+            Self::Ollama(c) => Ok(c.generate(model, prompt, input_chars)?),
+            Self::GigaChat(c) => Ok(c.generate(model, prompt, input_chars)?),
         }
     }
 }
@@ -49,7 +69,11 @@ pub struct RunRequest {
     pub overwrite: bool,
     pub strategies: Vec<Strategy>,
     pub model: String,
-    pub host: String,
+    pub backend: Backend,
+    /// Project glossary/terms from `--materials` (ADR 0021) — `None` when no
+    /// materials were given or the bundle had nothing usable; attached to
+    /// the prompt only when `Some`.
+    pub glossary: Option<String>,
     /// When false, print `chunk i/n …` progress lines to stderr.
     pub quiet: bool,
 }
@@ -60,7 +84,7 @@ pub struct RunOutcome {
     pub char_count: usize,
 }
 
-pub fn run(req: &RunRequest) -> Result<RunOutcome, RunError> {
+pub fn run(req: &RunRequest, progress: &Progress) -> Result<RunOutcome, RunError> {
     if req.strategies.is_empty() {
         return Err(RunError::NoStrategy);
     }
@@ -82,9 +106,11 @@ pub fn run(req: &RunRequest) -> Result<RunOutcome, RunError> {
         &transcript,
         &req.strategies,
         &req.model,
-        &req.host,
+        &req.backend,
+        req.glossary.as_deref(),
         req.quiet,
         Some(&output_path),
+        progress,
     )?;
 
     // Final write (also flushed incrementally during polish).
@@ -98,21 +124,37 @@ pub fn run(req: &RunRequest) -> Result<RunOutcome, RunError> {
 
 /// Chunk → generate → accept-or-keep-original → join.
 /// When `flush_to` is set, rewrite that path after every chunk so a long run
-/// does not lose all work if killed mid-way.
+/// does not lose all work if killed mid-way. Emits `phase_segment` progress
+/// per chunk (chunk index / total) — the only real progress signal this
+/// stage has: each chunk is its own Ollama round-trip, and a long transcript
+/// can mean dozens of them, so without this the Runtime has nothing to show
+/// but a frozen percent for the whole step.
 fn polish_transcript(
     transcript: &str,
     strategies: &[Strategy],
     model: &str,
-    host: &str,
+    backend: &Backend,
+    glossary: Option<&str>,
     quiet: bool,
     flush_to: Option<&Path>,
+    progress: &Progress,
 ) -> Result<String, RunError> {
     let chunks = chunk::chunk_transcript(transcript, DEFAULT_MAX_CHARS);
     let total = chunks.len();
-    let client = OllamaClient::new(host.to_string());
     let mut out = String::with_capacity(transcript.len());
 
     for (i, piece) in chunks.into_iter().enumerate() {
+        let percent = if total == 0 {
+            50
+        } else {
+            (((i + 1) * 99 / total).clamp(1, 99)) as u8
+        };
+        progress.emit(&ProgressEvent::phase_segment(
+            "polishing",
+            percent,
+            (i + 1) as u32,
+            total.max(1) as u32,
+        ));
         if !quiet {
             eprintln!(
                 "chunk {}/{} ({} chars)…",
@@ -121,8 +163,8 @@ fn polish_transcript(
                 piece.chars().count()
             );
         }
-        let prompt_text = prompt::build(strategies, &piece);
-        let kept = match client.generate(model, &prompt_text, piece.chars().count()) {
+        let prompt_text = prompt::build(strategies, &piece, glossary);
+        let kept = match backend.generate(model, &prompt_text, piece.chars().count()) {
             Ok(raw) => {
                 let candidate = chunk::normalize_model_output(&raw);
                 if chunk::accept_chunk(&piece, &candidate) {
@@ -189,10 +231,11 @@ mod tests {
             overwrite: false,
             strategies: vec![Strategy::MakeNatural],
             model: "m".into(),
-            host: "http://127.0.0.1:1".into(),
+            backend: Backend::Ollama(OllamaClient::new("http://127.0.0.1:1")),
+            glossary: None,
             quiet: true,
         };
-        let err = run(&req).unwrap_err();
+        let err = run(&req, &Progress::new(vd_progress::ProgressMode::None)).unwrap_err();
         assert!(matches!(err, RunError::MissingInput(_)));
     }
 
@@ -207,10 +250,11 @@ mod tests {
             overwrite: false,
             strategies: vec![],
             model: "m".into(),
-            host: "http://127.0.0.1:1".into(),
+            backend: Backend::Ollama(OllamaClient::new("http://127.0.0.1:1")),
+            glossary: None,
             quiet: true,
         };
-        assert!(matches!(run(&req).unwrap_err(), RunError::NoStrategy));
+        assert!(matches!(run(&req, &Progress::new(vd_progress::ProgressMode::None)).unwrap_err(), RunError::NoStrategy));
     }
 
     #[test]
@@ -227,9 +271,10 @@ mod tests {
             overwrite: false,
             strategies: vec![Strategy::MakeNatural],
             model: "m".into(),
-            host: "http://127.0.0.1:1".into(),
+            backend: Backend::Ollama(OllamaClient::new("http://127.0.0.1:1")),
+            glossary: None,
             quiet: true,
         };
-        assert!(matches!(run(&req).unwrap_err(), RunError::OutputExists(_)));
+        assert!(matches!(run(&req, &Progress::new(vd_progress::ProgressMode::None)).unwrap_err(), RunError::OutputExists(_)));
     }
 }

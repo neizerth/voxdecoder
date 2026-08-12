@@ -677,7 +677,9 @@ fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
     // Final pass: any leftover `room`/`merged` on *all* turns (including wrongly
     // classified participant tracks) → real participant name. Never ship mix ids.
     finalize_meeting_speakers(&mut turns, timeline.as_ref(), &participant_ids);
-    turns.retain(|t| !is_mix_branch_label(&t.speaker) && t.speaker != "Unknown");
+    turns.retain(|t| {
+        !is_mix_branch_label(&t.speaker) && t.speaker != "Unknown" && has_spoken_content(&t.text)
+    });
     sort_turns_chronologically(&mut turns, &mix_turns);
 
     // Roster = participant display names only (never the mix/room branch id).
@@ -1060,6 +1062,16 @@ fn subtract_mix_covered_by_participants(
         .collect()
 }
 
+/// A turn must contain at least one letter or digit to be real speech — a
+/// turn whose text degenerates to bare punctuation (e.g. a lone `.` left
+/// behind after dedup/claim trimming stripped everything else) is merge
+/// noise, not something a speaker actually said. Filtering it here (once,
+/// at the source) protects every downstream consumer — `meeting.json`,
+/// `meeting.md`, `fix-overlap`, `fix-ai`'s chunker — from ever seeing it.
+fn has_spoken_content(text: &str) -> bool {
+    text.chars().any(|c| c.is_alphanumeric())
+}
+
 fn is_mix_branch_label(label: &str) -> bool {
     let t = label.trim();
     t.eq_ignore_ascii_case("room")
@@ -1376,13 +1388,24 @@ fn sort_turns_chronologically(
     turns: &mut [crate::meeting_artifact::MeetingTurn],
     mix_turns: &[crate::meeting_artifact::MeetingTurn],
 ) {
-    const ANCHOR_MARGIN: f64 = 0.10;
     // Anchor to the shared room-mix clock whenever possible: independent
     // per-track ASR timestamps (`start_sec`) can drift between two separately
     // recorded speaker tracks, so comparing them directly misorders turns
     // that both actually belong to the same (or a chronologically ordered)
     // mix window. `start_sec` is only the fallback for turns the mix track
     // never covered.
+    //
+    // Trust the raw within-window fraction directly — `earliest_needle_in_hay`
+    // already finds each turn's own earliest match position in the mix text,
+    // which IS the real left-to-right chronological order. A prior version
+    // of this function treated anchors within ANCHOR_MARGIN of each other as
+    // "too close to trust" and fell back to a "longer utterance first"
+    // heuristic — that heuristic is simply wrong whenever the short
+    // utterance genuinely comes first (confirmed against real mix text: a
+    // short "Спасибо!" landing right before a much longer question was
+    // sorted after it, reordering real speech). `f64::partial_cmp` on a
+    // non-NaN fraction is already a genuine total order on its own — no
+    // clustering/bucketing is needed to keep `sort_by` from panicking.
     let anchors: Vec<Option<(usize, f64)>> = turns
         .iter()
         .map(|t| mix_anchor(t, mix_turns))
@@ -1391,29 +1414,24 @@ fn sort_turns_chronologically(
     idx.sort_by(|&i, &j| {
         let a = &turns[i];
         let b = &turns[j];
-        match (anchors[i], anchors[j]) {
-            (Some((wi, fi)), Some((wj, fj))) => match wi.cmp(&wj) {
-                std::cmp::Ordering::Equal => {
-                    if (fi - fj).abs() > ANCHOR_MARGIN {
-                        return fi.partial_cmp(&fj).unwrap_or(std::cmp::Ordering::Equal);
-                    }
-                }
-                other => return other,
-            },
-            _ => match a
+        let primary = match (anchors[i], anchors[j]) {
+            (Some((wi, fi)), Some((wj, fj))) => {
+                wi.cmp(&wj).then_with(|| fi.partial_cmp(&fj).unwrap_or(std::cmp::Ordering::Equal))
+            }
+            // Anchored turns sort before unanchored ones, consistently —
+            // mixing anchor-fraction and raw-`start_sec` comparisons across
+            // different pairs would not be transitive.
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a
                 .start_sec
                 .partial_cmp(&b.start_sec)
-                .unwrap_or(std::cmp::Ordering::Equal)
-            {
-                std::cmp::Ordering::Equal => {}
-                other => return other,
-            },
-        }
-        // Same window / close anchors: longer utterance first (Q before short A).
-        match b.text.chars().count().cmp(&a.text.chars().count()) {
-            std::cmp::Ordering::Equal => a.speaker.cmp(&b.speaker),
-            other => other,
-        }
+                .unwrap_or(std::cmp::Ordering::Equal),
+        };
+        // True tie only (identical window + fraction): stable fallback.
+        primary
+            .then_with(|| b.text.chars().count().cmp(&a.text.chars().count()))
+            .then_with(|| a.speaker.cmp(&b.speaker))
     });
     let owned: Vec<_> = turns.to_vec();
     for (dst, &src) in turns.iter_mut().zip(idx.iter()) {
@@ -1909,6 +1927,12 @@ fn run_fix_ai(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
         args.push("--host".into());
         args.push(host);
     }
+    // Attach project materials (terms/glossary) only when they exist — same
+    // `context_assets` dir vd-fix-asr/vd-fix-terms already attach.
+    if let Some(ctx) = &req.context_assets {
+        args.push("--materials".into());
+        args.push(ctx.display().to_string());
+    }
     run_cmd(&bin, &args, req, Some(&output))?;
     Ok(InvokeResult {
         primary_output: output,
@@ -2214,6 +2238,15 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[test]
+    fn has_spoken_content_rejects_punctuation_only() {
+        assert!(!has_spoken_content("."));
+        assert!(!has_spoken_content("  ... !? "));
+        assert!(!has_spoken_content(""));
+        assert!(has_spoken_content("Хер его знает."));
+        assert!(has_spoken_content("Ok."));
+    }
+
     fn req(input: &Path, overwrite: bool) -> InvokeRequest {
         let mut options = BTreeMap::new();
         if overwrite {
@@ -2275,9 +2308,10 @@ mod tests {
 
     #[test]
     fn sort_turns_uses_mix_anchor_not_speaker_name() {
-        // Same ASR window (20–40s). Alphabetical Cyrillic would put Владимир before
-        // Николай. Mix puts «спасибо» slightly before the coach question, but anchors
-        // are close → longer coach turn first (question before short reply).
+        // Same ASR window (20–40s). Mix text has «Спасибо!» genuinely
+        // earlier than the coach's question — real chronological order, not
+        // a length-based guess (confirmed against real production data:
+        // job-18cacae8439d8c88-c68, coaching call 2026-07-29).
         let mix = vec![crate::meeting_artifact::MeetingTurn {
             speaker: "room".into(),
             start_sec: 20.0,
@@ -2302,11 +2336,11 @@ mod tests {
         ];
         sort_turns_chronologically(&mut turns, &mix);
         assert_eq!(
-            turns[0].speaker, "Николай",
-            "coach question should precede short reply; got {:?}",
+            turns[0].speaker, "Владимир",
+            "short reply anchors earlier in the mix than the question; got {:?}",
             turns.iter().map(|t| t.speaker.as_str()).collect::<Vec<_>>()
         );
-        assert_eq!(turns[1].speaker, "Владимир");
+        assert_eq!(turns[1].speaker, "Николай");
     }
 
     #[test]
@@ -2349,6 +2383,8 @@ mod tests {
     #[test]
     fn sort_turns_real_coaching_20s_window() {
         // Exact strings from job-18c9016e8409c358-736a meeting artifact / room segments.
+        // Cross-checked against the same call's real segment data (2026-08-12):
+        // the mix genuinely says «Спасибо!» before the coach's question.
         let mix = vec![crate::meeting_artifact::MeetingTurn {
             speaker: "room".into(),
             start_sec: 20.0,
@@ -2375,7 +2411,7 @@ mod tests {
         let fn_ = mix_anchor(&turns[1], &mix);
         sort_turns_chronologically(&mut turns, &mix);
         assert_eq!(
-            turns[0].speaker, "Николай",
+            turns[0].speaker, "Владимир",
             "anchors fv={fv:?} fn={fn_:?}; got {:?}",
             turns.iter().map(|t| t.speaker.as_str()).collect::<Vec<_>>()
         );

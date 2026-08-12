@@ -254,11 +254,52 @@ enum ContextAction {
 
 #[derive(Debug, Subcommand)]
 enum ConfigAction {
-    Get { key: String },
-    Set { key: String, value: String },
+    /// Platform key (workspace/build/...), or `<provider>.<field>` (e.g.
+    /// `gigachat.api_key`) to read a cloud provider credential/setting from
+    /// `voxdecoder.config.json` instead of `vdctl.toml`.
+    Get {
+        key: String,
+        /// For provider keys: read the global `voxdecoder.config.json`
+        /// instead of the local one (`<cwd>/voxdecoder.config.json`).
+        #[arg(long)]
+        global: bool,
+    },
+    /// Platform key, or `<provider>.<field>` (`api_key`/`model`/`url`) to
+    /// write a cloud provider credential/setting (`gigachat`, `openai`,
+    /// `anthropic`/`claude`) into `voxdecoder.config.json`.
+    Set {
+        key: String,
+        value: String,
+        /// For provider keys: write the global `voxdecoder.config.json`
+        /// (`~/.config/voxdecoder/config.json`) instead of the local one
+        /// (`<cwd>/voxdecoder.config.json`).
+        #[arg(long)]
+        global: bool,
+    },
     Path,
     List,
     Edit,
+}
+
+/// Known provider credential/setting fields, routed to `voxdecoder.config.json`
+/// (ADR 0022) instead of `vdctl.toml`. Recognized as `<provider>.<field>`
+/// where `<provider>` canonicalizes via [`vd_providers::canonicalize_provider_type`]
+/// (so `claude.api_key` and `anthropic.api_key` are the same key).
+fn parse_provider_key(key: &str) -> Option<(&str, &str)> {
+    let (provider, field) = key.split_once('.')?;
+    if !matches!(field, "api_key" | "model" | "url") {
+        return None;
+    }
+    Some((vd_providers::canonicalize_provider_type(provider), field))
+}
+
+fn provider_config_path(global: bool) -> Result<PathBuf, Error> {
+    if global {
+        vd_providers::global_config_path().map_err(Error::Message)
+    } else {
+        let cwd = std::env::current_dir().map_err(|e| Error::Message(e.to_string()))?;
+        Ok(vd_providers::local_config_path(&cwd))
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -484,14 +525,31 @@ fn config_cmd(
                 println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
             })
         }
-        ConfigAction::Get { key } => {
+        ConfigAction::Get { key, global } => {
+            if let Some((provider, field)) = parse_provider_key(&key) {
+                let provider_path = provider_config_path(global)?;
+                let v = vd_providers::get_field(&provider_path, provider, field)
+                    .map_err(Error::Message)?;
+                let Some(v) = v else {
+                    return Err(Error::Usage(format!("unknown or unset key: {key}")));
+                };
+                let shown = if field == "api_key" { vd_providers::mask_secret(&v) } else { v };
+                println!("{shown}");
+                return Ok(());
+            }
             let Some(v) = config::get(cfg, &key) else {
                 return Err(Error::Usage(format!("unknown or unset key: {key}")));
             };
             println!("{v}");
             Ok(())
         }
-        ConfigAction::Set { key, value } => {
+        ConfigAction::Set { key, value, global } => {
+            if let Some((provider, field)) = parse_provider_key(&key) {
+                let provider_path = provider_config_path(global)?;
+                vd_providers::set_field(&provider_path, provider, field, &value)
+                    .map_err(Error::Message)?;
+                return Ok(());
+            }
             config::set(cfg, &key, &value).map_err(Error::Usage)?;
             config::save(path, cfg).map_err(Error::Message)?;
             Ok(())

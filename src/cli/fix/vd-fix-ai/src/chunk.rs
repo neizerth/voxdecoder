@@ -245,11 +245,40 @@ pub fn accept_chunk(input: &str, output: &str) -> bool {
         return false;
     }
 
+    // A model can satisfy the header-sequence check above by keeping the
+    // right *count* of headers while redistributing one speaker's words
+    // into a neighboring turn of theirs, leaving a bare "**Name**" with no
+    // body — e.g. "**Николай**\n**Владимир**\n" back to back. That's not a
+    // faithful rewrite; reject it like any other structural violation.
+    if !in_headers.is_empty() && has_empty_turn_body(&out) {
+        return false;
+    }
+
     if looks_like_meta_summary(&out) {
         return false;
     }
 
     true
+}
+
+/// True if any `**Name**` header in `text` is immediately followed (only
+/// blank lines in between) by another header or by the end of the text —
+/// i.e. some speaker's turn has no words at all.
+fn has_empty_turn_body(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        if !is_speaker_header_line(line.trim()) {
+            continue;
+        }
+        let mut j = i + 1;
+        while j < lines.len() && lines[j].trim().is_empty() {
+            j += 1;
+        }
+        if j >= lines.len() || is_speaker_header_line(lines[j].trim()) {
+            return true;
+        }
+    }
+    false
 }
 
 fn looks_like_meta_summary(text: &str) -> bool {
@@ -263,8 +292,18 @@ fn looks_like_meta_summary(text: &str) -> bool {
         "summary of the conversation",
         "this transcript is a",
         "не содержит элементов, которые требовали бы",
+        "исправления и улучшения",
+        "внесённые изменения",
+        "список изменений",
     ];
-    SMELLS.iter().any(|s| lower.contains(s))
+    if SMELLS.iter().any(|s| lower.contains(s)) {
+        return true;
+    }
+    // A markdown bullet list (`- item`) never occurs in a real transcript
+    // turn — the model appending a change-log/summary block after the edit
+    // ("Исправления и улучшения:\n- ...") is the same failure as prose
+    // meta-commentary, just formatted as a list instead of a paragraph.
+    text.lines().any(|l| l.trim_start().starts_with("- "))
 }
 
 #[cfg(test)]
@@ -360,5 +399,32 @@ mod tests {
         let input = "**Николай**\nРаз.\n\n**Владимир**\nДва.\n";
         let out = "**Николай**\nРаз.\nДва.\n";
         assert!(!accept_chunk(input, out));
+    }
+
+    #[test]
+    fn reject_empty_turn_body_between_headers() {
+        // Right header count/sequence, but one turn's body collapsed to
+        // nothing — the real bug observed 2026-08-08.
+        let input = "**Николай**\nПервая реплика подлиннее для бюджета длины.\n\n**Владимир**\nОтвет.\n\n**Николай**\nВторая реплика подлиннее для бюджета длины.\n";
+        let out = "**Николай**\nПервая и вторая реплика объединены тут целиком.\n\n**Владимир**\nОтвет.\n\n**Николай**\n";
+        assert!(!accept_chunk(input, out));
+    }
+
+    #[test]
+    fn reject_appended_change_log_bullet_list() {
+        // Real bug observed 2026-08-11: model appends a well-formed edit but
+        // then tacks on a "Исправления и улучшения:" bullet-list changelog
+        // after it — a different shape of meta-commentary than a prose
+        // summary, same failure.
+        let input = "**Николай**\nНу, типа, привет.\n\n**Владимир**\nПривет!\n";
+        let out = "**Николай**\nПривет.\n\n**Владимир**\nПривет!\n\nИсправления и улучшения:\n\n- Устранены слова-паразиты («типа»).\n- Упрощена конструкция предложений.\n";
+        assert!(!accept_chunk(input, out));
+    }
+
+    #[test]
+    fn has_empty_turn_body_detects_trailing_bare_header() {
+        assert!(has_empty_turn_body("**А**\nтекст\n\n**Б**\n"));
+        assert!(has_empty_turn_body("**А**\n\n**Б**\nтекст\n"));
+        assert!(!has_empty_turn_body("**А**\nтекст\n\n**Б**\nтекст\n"));
     }
 }

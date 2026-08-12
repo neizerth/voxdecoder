@@ -26,8 +26,12 @@ serde_yaml = "0.9"
 thiserror = "2"
 toml = "0.8"
 ureq = { version = "2.12", features = ["json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+webpki-roots = "0.26"
 vd-artifact = { path = "../../../crates/vd-artifact" }
 vd-progress = { path = "../../../crates/vd-progress" }
+vd-providers = { path = "../../../crates/vd-providers" }
 
 [dev-dependencies]
 assert_cmd = "2"

@@ -188,6 +188,14 @@ pub fn work_dir_for_input(input: &Path) -> PathBuf {
 /// Decision 6), not for "already has a previous run's files."
 pub fn out_dir_for_input(input: &Path) -> PathBuf {
     let parent = input.parent().unwrap_or_else(|| Path::new("."));
+    out_dir_for_dir(parent)
+}
+
+/// Same as [`out_dir_for_input`], but takes the containing directory
+/// directly — for callers with no single input file to derive a parent from
+/// (e.g. a meeting job with several input tracks; the working directory is
+/// the natural root instead).
+pub fn out_dir_for_dir(parent: &Path) -> PathBuf {
     if is_out_dir(parent) {
         return parent.to_path_buf();
     }

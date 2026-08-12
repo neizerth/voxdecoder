@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Optional generative style-polish pass (ADR 0020 Tier 2) — off by default, local Ollama backend"
+description = "Optional generative style-polish pass (ADR 0020 Tier 2) — on by default, GigaChat cloud backend (Ollama backend kept as a local-only alternative)"
 publish = false
 
 [[bin]]
@@ -24,7 +24,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 ureq = { version = "2.12", features = ["json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+webpki-roots = "0.26"
 vd-progress = { path = "../../../crates/vd-progress" }
+vd-postprocess = { path = "../../process/vd-postprocess" }
+vd-assets = { path = "../../process/vd-assets" }
 
 [dev-dependencies]
 assert_cmd = "2"

@@ -53,6 +53,16 @@ pub fn normalize(request: &MeetingRequest) -> Result<ResolvedMeeting, PlanError>
     let mut meeting = request.meeting.clone();
     normalize_participants(&mut meeting.participants)?;
 
+    // ADR 0023 Decision 4: explicit flag → configured default (both already
+    // applied upstream into `request.output.dir` by the caller) → `out/`
+    // fallback. A meeting has no single input file to derive `out/`'s parent
+    // from (unlike `vd-audio`'s single-file jobs) — `working_dir` is the
+    // natural root instead.
+    let mut output = request.output.clone();
+    if output.dir.is_none() {
+        output.dir = Some(vd_artifact::paths::out_dir_for_dir(&working_dir));
+    }
+
     let has_participant = request
         .inputs
         .iter()
@@ -163,7 +173,7 @@ pub fn normalize(request: &MeetingRequest) -> Result<ResolvedMeeting, PlanError>
         working_dir,
         inputs,
         meeting,
-        output: request.output.clone(),
+        output,
         has_room,
         has_context,
         text_sources,

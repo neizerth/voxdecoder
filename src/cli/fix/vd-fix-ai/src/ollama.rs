@@ -110,22 +110,31 @@ mod tests {
     use std::net::TcpListener;
     use std::thread;
 
-    /// Minimal single-request mock server: reads one HTTP request, ignores its
-    /// content, replies with `body` as a 200 JSON response. Good enough to
-    /// exercise the client's request/response wiring without a real Ollama.
+    /// Minimal single-request mock server: reads one HTTP request, drains its
+    /// body (an unread body can trigger a TCP RST under load and surface as a
+    /// spurious client-side read error), replies with `body` as a 200 JSON
+    /// response. Good enough to exercise the client's request/response wiring
+    /// without a real Ollama.
     fn mock_server(body: &'static str) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         thread::spawn(move || {
             if let Ok((stream, _)) = listener.accept() {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut content_length: usize = 0;
                 let mut line = String::new();
                 loop {
                     line.clear();
                     if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
                         break;
                     }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        content_length = v.trim().parse().unwrap_or(0);
+                    }
                 }
+                let mut drained = vec![0u8; content_length];
+                let _ = std::io::Read::read_exact(&mut reader, &mut drained);
+
                 let mut writer = stream;
                 let response = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -133,6 +142,8 @@ mod tests {
                     body
                 );
                 let _ = writer.write_all(response.as_bytes());
+                let _ = writer.flush();
+                let _ = writer.shutdown(std::net::Shutdown::Write);
             }
         });
         format!("http://{addr}")

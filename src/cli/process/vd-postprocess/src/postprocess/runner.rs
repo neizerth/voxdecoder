@@ -203,7 +203,16 @@ fn http_post_json(
     headers: &[(&str, &str)],
     body: &serde_json::Value,
 ) -> Result<serde_json::Value, PostprocessError> {
-    let mut req = ureq::post(url);
+    http_post_json_with_agent(&ureq::agent(), url, headers, body)
+}
+
+fn http_post_json_with_agent(
+    agent: &ureq::Agent,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, PostprocessError> {
+    let mut req = agent.post(url);
     for (k, v) in headers {
         req = req.set(k, v);
     }
@@ -212,6 +221,30 @@ fn http_post_json(
         .map_err(|e| PostprocessError::Other(format!("{url}: {e}")))?;
     resp.into_json()
         .map_err(|e| PostprocessError::Other(format!("{url}: invalid JSON response: {e}")))
+}
+
+/// Minzdrav/Sber root+sub CA (Russian Trusted Root CA) — GigaChat's
+/// endpoints are signed by it and it isn't in Mozilla's public CA list
+/// (`webpki-roots`) that `ureq`/rustls trust by default. Embedded rather
+/// than relying on the OS trust store — rustls never reads the system
+/// keychain.
+const SBER_ROOT_CA_PEM: &[u8] = include_bytes!("../../sber_root_ca.pem");
+const SBER_SUB_CA_PEM: &[u8] = include_bytes!("../../sber_sub_ca.pem");
+
+fn sber_trusting_agent() -> ureq::Agent {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    for pem in [SBER_ROOT_CA_PEM, SBER_SUB_CA_PEM] {
+        for cert in rustls_pemfile::certs(&mut &pem[..]).flatten() {
+            let _ = roots.add(cert);
+        }
+    }
+    let tls_config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    ureq::AgentBuilder::new()
+        .tls_config(std::sync::Arc::new(tls_config))
+        .build()
 }
 
 fn write_all_outputs(req: &RunnerInvoke<'_>, text: &str) -> Result<(), PostprocessError> {
@@ -296,15 +329,16 @@ struct GigaChatRunner {
 /// request shape itself.
 fn gigachat_oauth_token(oauth_url: &str, auth_key: &str, scope: &str) -> Result<String, PostprocessError> {
     let rq_uid = format!(
-        "{:x}-{:x}-{:x}-{:x}-{:x}",
-        rand_u64(),
-        rand_u64() & 0xffff,
-        rand_u64() & 0xffff,
-        rand_u64() & 0xffff,
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        (rand_u64() & 0xffff_ffff) as u32,
+        (rand_u64() & 0xffff) as u16,
+        (rand_u64() & 0xffff) as u16,
+        (rand_u64() & 0xffff) as u16,
         rand_u64() & 0xffff_ffff_ffff
     );
     let auth = format!("Basic {auth_key}");
-    let resp = ureq::post(oauth_url)
+    let resp = sber_trusting_agent()
+        .post(oauth_url)
         .set("Authorization", &auth)
         .set("RqUID", &rq_uid)
         .set("Content-Type", "application/x-www-form-urlencoded")
@@ -335,7 +369,7 @@ impl ExecutionRunner for GigaChatRunner {
             "messages": [{"role": "user", "content": req.rendered_body}],
         });
         let auth = format!("Bearer {access_token}");
-        let resp = http_post_json(&self.url, &[("Authorization", &auth)], &body)?;
+        let resp = http_post_json_with_agent(&sber_trusting_agent(), &self.url, &[("Authorization", &auth)], &body)?;
         let text = resp
             .pointer("/choices/0/message/content")
             .and_then(|v| v.as_str())

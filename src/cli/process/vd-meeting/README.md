@@ -2,6 +2,7 @@
 
 Layout: [STRUCTURE.md](STRUCTURE.md).  
 CLI / Meeting document: [cli.md](cli.md).  
+Merge/chunking algorithm notes (known bugs, open cases): [SEGMENTATION_NOTES.md](SEGMENTATION_NOTES.md).  
 Stack overview: [../README.md](../README.md) · [vd-pipeline](../vd-pipeline/) · [vd-diarize](../vd-diarize/) · [../../fix/README.md](../../fix/README.md).  
 Shared crates: [`vd-artifact`](../../../crates/vd-artifact/), [`vd-progress`](../../../crates/vd-progress/), [`vd-pipeline`](../vd-pipeline/).  
 Rust gates: [RUST.md](RUST.md).

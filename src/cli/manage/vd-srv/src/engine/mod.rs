@@ -409,7 +409,22 @@ impl Engine {
 
         let engine = self.clone();
         thread::spawn(move || {
-            let result = run_job(&engine, &job_id, &job, &job_dir);
+            // A panic inside `run_job` (e.g. a capability's own internal bug)
+            // must never leave the job permanently stuck at "running" with no
+            // live worker — `catch_unwind` turns it into a normal Failed
+            // result so `finish_job` still runs and the job record reflects
+            // reality instead of silently freezing.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_job(&engine, &job_id, &job, &job_dir)
+            }))
+            .unwrap_or_else(|panic| {
+                let msg = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "worker thread panicked".to_string());
+                Err(format!("internal error (panic): {msg}"))
+            });
             let _ = engine.finish_job(&job_id, result, lease);
         });
         Ok(())
@@ -554,15 +569,19 @@ fn merge_progress_snapshot(job_dir: &Path, rec: &mut JobRecord) {
     if let Some(ph) = v.get("phase").and_then(|x| x.as_str()) {
         rec.phase = Some(ph.to_string());
     }
-    if let Some(n) = v.get("processed").and_then(|x| x.as_u64()) {
-        rec.processed = Some(n);
-    }
-    if let Some(n) = v.get("total").and_then(|x| x.as_u64()) {
-        rec.total = Some(n);
-    }
-    if let Some(u) = v.get("unit").and_then(|x| x.as_str()) {
-        rec.unit = Some(u.to_string());
-    }
+    // `progress.json` is fully rewritten on every event (not merged) — so the
+    // current file is authoritative for these three fields. A step that
+    // doesn't report fine-grained progress (e.g. a single-shot capability
+    // like `meeting-merge`) writes a snapshot with no `processed`/`total`;
+    // that absence must clear the previous step's numbers here too, or a
+    // node with zero ticks of its own keeps showing whatever the last
+    // ticking node left behind — including a now-meaningless, frozen ETA.
+    rec.processed = v.get("processed").and_then(|x| x.as_u64());
+    rec.total = v.get("total").and_then(|x| x.as_u64());
+    rec.unit = v
+        .get("unit")
+        .and_then(|x| x.as_str())
+        .map(str::to_string);
 }
 
 fn write_metrics(job_dir: &Path, report: &vd_pipeline::ExecutionReport) -> Result<(), String> {

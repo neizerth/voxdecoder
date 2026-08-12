@@ -2839,6 +2839,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustls-pemfile"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dce314e5fee3f39953d46bb63bb8a46d40c2f8fb7cc5a3b6cab2bde9721d6e50"
+dependencies = [
+ "rustls-pki-types",
+]
+
+[[package]]
 name = "rustls-pki-types"
 version = "1.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3803,12 +3812,17 @@ dependencies = [
  "assert_cmd",
  "clap",
  "predicates",
+ "rustls",
+ "rustls-pemfile",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.19",
  "ureq",
+ "vd-assets",
+ "vd-postprocess",
  "vd-progress",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -4025,6 +4039,8 @@ dependencies = [
  "assert_cmd",
  "clap",
  "predicates",
+ "rustls",
+ "rustls-pemfile",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -4034,6 +4050,8 @@ dependencies = [
  "ureq",
  "vd-artifact",
  "vd-progress",
+ "vd-providers",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -4059,6 +4077,15 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "vd-providers"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -4134,6 +4161,7 @@ dependencies = [
  "vd-artifact",
  "vd-cli",
  "vd-context",
+ "vd-providers",
  "vd-srv",
  "zip 2.4.2",
 ]

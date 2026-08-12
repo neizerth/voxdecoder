@@ -416,6 +416,25 @@ impl<B: Binder + Sync> Executor<B> {
             }
         }
 
+        // Clear stale processed/total/unit from whatever the previous node last
+        // reported before invoking this one: `progress.json` is one file for the
+        // whole job (not per-node), and `write_snapshot` only overwrites those
+        // fields when the event actually carries span/segment/bytes — a node
+        // that never reports fine-grained progress itself (e.g. `meeting-merge`,
+        // a single synchronous call with no ticks) would otherwise silently keep
+        // showing the *previous* node's numbers (and a frozen, wrong ETA) for
+        // its entire run. Percent still reflects the real step boundary.
+        progress.emit(&vd_progress::ProgressEvent::Phase {
+            phase: step.capability.as_str(),
+            percent: Some(overall),
+            span: None,
+            span_total: None,
+            segment: None,
+            segment_total: None,
+            bytes_done: None,
+            bytes_total: None,
+        });
+
         let req = InvokeRequest {
             capability: step.capability,
             step_id: step.id.clone(),

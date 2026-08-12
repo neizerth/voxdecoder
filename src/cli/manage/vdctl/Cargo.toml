@@ -30,6 +30,7 @@ vd-srv = { path = "../vd-srv" }
 vd-artifact = { path = "../../../crates/vd-artifact" }
 vd-context = { path = "../../../crates/vd-context" }
 vd-cli = { path = "../../../crates/vd-cli" }
+vd-providers = { path = "../../../crates/vd-providers" }
 
 [dev-dependencies]
 tempfile = "3"
