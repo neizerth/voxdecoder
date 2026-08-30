@@ -254,23 +254,26 @@ enum ContextAction {
 
 #[derive(Debug, Subcommand)]
 enum ConfigAction {
-    /// Platform key (workspace/build/...), or `<provider>.<field>` (e.g.
-    /// `gigachat.api_key`) to read a cloud provider credential/setting from
-    /// `voxdecoder.config.json` instead of `vdctl.toml`.
+    /// Platform key (workspace/build/...), `<provider>.<field>` (e.g.
+    /// `gigachat.api_key`, `openai.temperature`), or `fix-ai.backend` to
+    /// read a cloud / fix-ai setting from `voxdecoder.config.json` instead
+    /// of `vdctl.toml`.
     Get {
         key: String,
-        /// For provider keys: read the global `voxdecoder.config.json`
+        /// For provider / fix-ai keys: read the global `voxdecoder.config.json`
         /// instead of the local one (`<cwd>/voxdecoder.config.json`).
         #[arg(long)]
         global: bool,
     },
-    /// Platform key, or `<provider>.<field>` (`api_key`/`model`/`url`) to
-    /// write a cloud provider credential/setting (`gigachat`, `openai`,
-    /// `anthropic`/`claude`) into `voxdecoder.config.json`.
+    /// Platform key, `<provider>.<field>` (`api_key`/`model`/`url` plus
+    /// tunables: `temperature`/`timeout_secs`/`max_tokens`/`host`/
+    /// `oauth_url`/`scope`/`num_ctx`/`num_predict`), or `fix-ai.backend`
+    /// (`openai`/`gigachat`/`anthropic`/`ollama`, alias `claude`→`anthropic`)
+    /// to write into `voxdecoder.config.json`.
     Set {
         key: String,
         value: String,
-        /// For provider keys: write the global `voxdecoder.config.json`
+        /// For provider / fix-ai keys: write the global `voxdecoder.config.json`
         /// (`~/.config/voxdecoder/config.json`) instead of the local one
         /// (`<cwd>/voxdecoder.config.json`).
         #[arg(long)]
@@ -281,13 +284,24 @@ enum ConfigAction {
     Edit,
 }
 
+/// `fix-ai.backend` (also accepts `fix_ai.backend`) — preferred default
+/// backend for the Tier 2 polish pass, stored in `voxdecoder.config.json`.
+fn is_fix_ai_backend_key(key: &str) -> bool {
+    matches!(key, "fix-ai.backend" | "fix_ai.backend")
+}
+
 /// Known provider credential/setting fields, routed to `voxdecoder.config.json`
 /// (ADR 0022) instead of `vdctl.toml`. Recognized as `<provider>.<field>`
 /// where `<provider>` canonicalizes via [`vd_providers::canonicalize_provider_type`]
-/// (so `claude.api_key` and `anthropic.api_key` are the same key).
+/// (so `claude.api_key` and `anthropic.api_key` are the same key) and
+/// `<field>` is any of [`vd_providers::PROVIDER_TOP_FIELDS`] /
+/// [`vd_providers::PROVIDER_OPTION_FIELDS`].
 fn parse_provider_key(key: &str) -> Option<(&str, &str)> {
     let (provider, field) = key.split_once('.')?;
-    if !matches!(field, "api_key" | "model" | "url") {
+    if matches!(provider, "fix-ai" | "fix_ai") {
+        return None;
+    }
+    if !vd_providers::is_known_provider_field(field) {
         return None;
     }
     Some((vd_providers::canonicalize_provider_type(provider), field))
@@ -526,6 +540,16 @@ fn config_cmd(
             })
         }
         ConfigAction::Get { key, global } => {
+            if is_fix_ai_backend_key(&key) {
+                let provider_path = provider_config_path(global)?;
+                let Some(v) = vd_providers::get_fix_ai_backend(&provider_path)
+                    .map_err(Error::Message)?
+                else {
+                    return Err(Error::Usage(format!("unknown or unset key: {key}")));
+                };
+                println!("{v}");
+                return Ok(());
+            }
             if let Some((provider, field)) = parse_provider_key(&key) {
                 let provider_path = provider_config_path(global)?;
                 let v = vd_providers::get_field(&provider_path, provider, field)
@@ -544,6 +568,12 @@ fn config_cmd(
             Ok(())
         }
         ConfigAction::Set { key, value, global } => {
+            if is_fix_ai_backend_key(&key) {
+                let provider_path = provider_config_path(global)?;
+                vd_providers::set_fix_ai_backend(&provider_path, &value)
+                    .map_err(Error::Message)?;
+                return Ok(());
+            }
             if let Some((provider, field)) = parse_provider_key(&key) {
                 let provider_path = provider_config_path(global)?;
                 vd_providers::set_field(&provider_path, provider, field, &value)

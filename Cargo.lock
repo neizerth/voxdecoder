@@ -3822,6 +3822,7 @@ dependencies = [
  "vd-assets",
  "vd-postprocess",
  "vd-progress",
+ "vd-providers",
  "webpki-roots 0.26.11",
 ]
 

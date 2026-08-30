@@ -5,10 +5,12 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::anthropic::{AnthropicClient, AnthropicError};
 use crate::chunk::{self, DEFAULT_MAX_CHARS};
 use crate::gigachat::{GigaChatClient, GigaChatError};
 use crate::hygiene;
 use crate::ollama::{OllamaClient, OllamaError};
+use crate::openai::{OpenAiClient, OpenAiError};
 use crate::prompt::{self, Strategy};
 use vd_progress::{Progress, ProgressEvent};
 
@@ -24,6 +26,10 @@ pub enum RunError {
     Ollama(#[from] OllamaError),
     #[error(transparent)]
     GigaChat(#[from] GigaChatError),
+    #[error(transparent)]
+    OpenAi(#[from] OpenAiError),
+    #[error(transparent)]
+    Anthropic(#[from] AnthropicError),
     #[error("--strategy requires at least one value")]
     NoStrategy,
 }
@@ -34,7 +40,7 @@ impl RunError {
             Self::MissingInput(_) => 3,
             Self::OutputExists(_) => 3,
             Self::Io(..) => 1,
-            Self::Ollama(_) | Self::GigaChat(_) => 4,
+            Self::Ollama(_) | Self::GigaChat(_) | Self::OpenAi(_) | Self::Anthropic(_) => 4,
             Self::NoStrategy => 2,
         }
     }
@@ -45,6 +51,8 @@ impl RunError {
 pub enum Backend {
     Ollama(OllamaClient),
     GigaChat(GigaChatClient),
+    OpenAi(OpenAiClient),
+    Anthropic(AnthropicClient),
 }
 
 impl Backend {
@@ -52,6 +60,8 @@ impl Backend {
         match self {
             Self::Ollama(c) => Ok(c.generate(model, prompt, input_chars)?),
             Self::GigaChat(c) => Ok(c.generate(model, prompt, input_chars)?),
+            Self::OpenAi(c) => Ok(c.generate(model, prompt, input_chars)?),
+            Self::Anthropic(c) => Ok(c.generate(model, prompt, input_chars)?),
         }
     }
 }

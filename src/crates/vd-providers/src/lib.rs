@@ -2,6 +2,9 @@
 //! `voxdecoder.config.json`, global + local, git-style layering — local
 //! overrides global field-by-field, not whole-entry replacement.
 //!
+//! Also owns `fix_ai.backend` — the preferred default LLM backend for
+//! `vd-fix-ai` (same file, same layering).
+//!
 //! Extracted from `vd-postprocess` so lighter-weight callers (`vdctl`,
 //! `vd-fix-ai`) can read/write this same file without pulling in
 //! `vd-postprocess`'s HTTP runner dependencies (ureq, etc).
@@ -10,6 +13,41 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+/// Built-in `vd-fix-ai` backends. `claude` is accepted as an alias for
+/// `anthropic` via [`canonicalize_fix_ai_backend`].
+pub const FIX_AI_BACKENDS: &[&str] = &["openai", "gigachat", "anthropic", "ollama"];
+
+/// Hardcoded fallback when neither CLI nor config names a backend.
+pub const DEFAULT_FIX_AI_BACKEND: &str = "openai";
+
+/// Default generation temperature for all fix-ai backends (conservative polish).
+pub const DEFAULT_TEMPERATURE: f64 = 0.1;
+
+/// Default per-request HTTP timeout (seconds) for fix-ai backends.
+pub const DEFAULT_TIMEOUT_SECS: u64 = 120;
+
+/// Top-level provider fields (`api_key`/`model`/`url`) plus known `options.*`
+/// knobs writable via `vdctl config set <provider>.<field>`.
+pub const PROVIDER_TOP_FIELDS: &[&str] = &["api_key", "model", "url"];
+
+/// Option keys stored under `providers.<type>.options` and settable as
+/// flat `<type>.<key>` from vdctl.
+pub const PROVIDER_OPTION_FIELDS: &[&str] = &[
+    "temperature",
+    "timeout_secs",
+    "max_tokens",
+    "host",
+    "oauth_url",
+    "scope",
+    "num_ctx",
+    "num_predict",
+];
+
+/// `true` when `field` is a known top-level or option provider field.
+pub fn is_known_provider_field(field: &str) -> bool {
+    PROVIDER_TOP_FIELDS.contains(&field) || PROVIDER_OPTION_FIELDS.contains(&field)
+}
 
 /// One provider entry — `RunnerSpec`-shaped (ADR 0022 Decision 7), plus a
 /// `credentials` map (label → token) living in the same entry rather than a
@@ -44,13 +82,74 @@ impl ProviderConfig {
             credentials,
         }
     }
+
+    /// String option (`host`, `oauth_url`, `scope`, …). Accepts JSON string
+    /// or any value's display form.
+    pub fn option_str(&self, key: &str) -> Option<&str> {
+        self.options.get(key).and_then(|v| v.as_str())
+    }
+
+    /// Float option (`temperature`). Accepts JSON number or numeric string.
+    pub fn option_f64(&self, key: &str) -> Option<f64> {
+        let v = self.options.get(key)?;
+        if let Some(n) = v.as_f64() {
+            return Some(n);
+        }
+        v.as_str()?.parse().ok()
+    }
+
+    /// Unsigned option (`timeout_secs`, `max_tokens`, …).
+    pub fn option_u64(&self, key: &str) -> Option<u64> {
+        let v = self.options.get(key)?;
+        if let Some(n) = v.as_u64() {
+            return Some(n);
+        }
+        if let Some(n) = v.as_i64() {
+            return u64::try_from(n).ok();
+        }
+        v.as_str()?.parse().ok()
+    }
+
+    /// Signed option (`num_ctx`, `num_predict`).
+    pub fn option_i64(&self, key: &str) -> Option<i64> {
+        let v = self.options.get(key)?;
+        if let Some(n) = v.as_i64() {
+            return Some(n);
+        }
+        if let Some(n) = v.as_u64() {
+            return i64::try_from(n).ok();
+        }
+        v.as_str()?.parse().ok()
+    }
+
+    pub fn temperature_or_default(&self) -> f64 {
+        self.option_f64("temperature").unwrap_or(DEFAULT_TEMPERATURE)
+    }
+
+    pub fn timeout_secs_or_default(&self) -> u64 {
+        self.option_u64("timeout_secs")
+            .filter(|&n| n > 0)
+            .unwrap_or(DEFAULT_TIMEOUT_SECS)
+    }
 }
 
-/// `{ "providers": { "<type>": ProviderConfig, ... } }`.
+/// Defaults for the Tier 2 `vd-fix-ai` polish pass.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FixAiConfig {
+    /// Preferred backend when the CLI/job omits `--backend` /
+    /// `options.backend`. One of [`FIX_AI_BACKENDS`] (after
+    /// [`canonicalize_fix_ai_backend`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+}
+
+/// `{ "providers": { ... }, "fix_ai": { "backend": "..." } }`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProvidersFile {
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_ai: Option<FixAiConfig>,
 }
 
 impl ProvidersFile {
@@ -63,7 +162,17 @@ impl ProvidersFile {
             };
             providers.insert(ty.clone(), merged);
         }
-        Self { providers }
+        let fix_ai = match (&global.fix_ai, &local.fix_ai) {
+            (_, Some(local_cfg)) => Some(FixAiConfig {
+                backend: local_cfg
+                    .backend
+                    .clone()
+                    .or_else(|| global.fix_ai.as_ref().and_then(|g| g.backend.clone())),
+            }),
+            (Some(g), None) => Some(g.clone()),
+            (None, None) => None,
+        };
+        Self { providers, fix_ai }
     }
 }
 
@@ -74,6 +183,69 @@ pub fn canonicalize_provider_type(provider_type: &str) -> &str {
         "claude" => "anthropic",
         other => other,
     }
+}
+
+/// Same aliasing as [`canonicalize_provider_type`], kept as a named helper
+/// so fix-ai call sites read clearly.
+pub fn canonicalize_fix_ai_backend(backend: &str) -> &str {
+    canonicalize_provider_type(backend)
+}
+
+/// `true` when `backend` (after alias canonicalize) is a known fix-ai backend.
+pub fn is_known_fix_ai_backend(backend: &str) -> bool {
+    FIX_AI_BACKENDS.contains(&canonicalize_fix_ai_backend(backend))
+}
+
+/// Resolve the preferred fix-ai backend from merged global+local config.
+/// Falls back to [`DEFAULT_FIX_AI_BACKEND`] when unset / unknown.
+pub fn resolve_fix_ai_backend(project_root: Option<&Path>) -> String {
+    let Ok(file) = load_providers(project_root) else {
+        return DEFAULT_FIX_AI_BACKEND.to_string();
+    };
+    resolve_fix_ai_backend_from(&file)
+}
+
+/// Same as [`resolve_fix_ai_backend`] but against an already-loaded file
+/// (tests / callers that already have the merge).
+pub fn resolve_fix_ai_backend_from(file: &ProvidersFile) -> String {
+    let Some(raw) = file
+        .fix_ai
+        .as_ref()
+        .and_then(|c| c.backend.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return DEFAULT_FIX_AI_BACKEND.to_string();
+    };
+    let canon = canonicalize_fix_ai_backend(raw);
+    if FIX_AI_BACKENDS.contains(&canon) {
+        canon.to_string()
+    } else {
+        DEFAULT_FIX_AI_BACKEND.to_string()
+    }
+}
+
+/// Read `fix_ai.backend` from a single config file (no merge). `None` when
+/// unset — same "nothing configured" meaning as [`get_field`].
+pub fn get_fix_ai_backend(path: &Path) -> Result<Option<String>, String> {
+    let file = load_providers_file(path)?;
+    Ok(file.fix_ai.and_then(|c| c.backend))
+}
+
+/// Write `fix_ai.backend` at `path`. Creates parent dirs / file if missing.
+/// Rejects unknown backends (after alias canonicalize).
+pub fn set_fix_ai_backend(path: &Path, backend: &str) -> Result<(), String> {
+    let canon = canonicalize_fix_ai_backend(backend.trim());
+    if !FIX_AI_BACKENDS.contains(&canon) {
+        return Err(format!(
+            "unknown fix-ai backend: {backend} (expected one of: {})",
+            FIX_AI_BACKENDS.join(", ")
+        ));
+    }
+    let mut file = load_providers_file(path)?;
+    let entry = file.fix_ai.get_or_insert_with(FixAiConfig::default);
+    entry.backend = Some(canon.to_string());
+    write_providers_file(path, &file)
 }
 
 /// Global config path: `$XDG_CONFIG_HOME/voxdecoder/config.json` or
@@ -161,32 +333,40 @@ pub fn resolve_api_key(providers: &ProvidersFile, provider_type: &str, label: &s
     resolve_credential(providers, provider_type, label).map(str::to_string)
 }
 
-/// Read-modify-write a single provider field (`model`/`url`) or the
-/// `default`-label credential at `path` (either the global or a local
-/// `voxdecoder.config.json` — caller picks which). Creates parent
-/// directories and the file itself if missing. Does not touch any other
-/// provider entry or field.
+/// Read-modify-write a single provider field at `path` (global or local
+/// `voxdecoder.config.json`). Top-level: `api_key`/`model`/`url`. Options
+/// (stored under `providers.<type>.options`): `temperature`, `timeout_secs`,
+/// `max_tokens`, `host`, `oauth_url`, `scope`, `num_ctx`, `num_predict`.
+/// Creates parent dirs and the file itself if missing.
 pub fn set_field(path: &Path, provider_type: &str, field: &str, value: &str) -> Result<(), String> {
     let mut file = load_providers_file(path)?;
     let entry = file.providers.entry(provider_type.to_string()).or_default();
     match field {
         "api_key" => {
-            entry.credentials.insert("default".to_string(), value.to_string());
+            entry
+                .credentials
+                .insert("default".to_string(), value.to_string());
         }
         "model" => entry.model = Some(value.to_string()),
         "url" => entry.url = Some(value.to_string()),
-        other => return Err(format!("unknown provider field: {other}")),
+        opt if PROVIDER_OPTION_FIELDS.contains(&opt) => {
+            entry
+                .options
+                .insert(opt.to_string(), parse_option_value(opt, value)?);
+        }
+        other => {
+            return Err(format!(
+                "unknown provider field: {other} (expected one of: {}, {})",
+                PROVIDER_TOP_FIELDS.join(", "),
+                PROVIDER_OPTION_FIELDS.join(", ")
+            ));
+        }
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
-    }
-    let json = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| format!("write {}: {e}", path.display()))
+    write_providers_file(path, &file)
 }
 
-/// Read a single provider field (`model`/`url`) or the `default`-label
-/// credential at `path`. Returns `None` when the provider entry or the
-/// specific field is absent — same "nothing configured" meaning either way.
+/// Read a single provider field (see [`set_field`]). Returns `None` when the
+/// provider entry or the specific field is absent.
 pub fn get_field(path: &Path, provider_type: &str, field: &str) -> Result<Option<String>, String> {
     let file = load_providers_file(path)?;
     let Some(entry) = file.providers.get(provider_type) else {
@@ -196,8 +376,44 @@ pub fn get_field(path: &Path, provider_type: &str, field: &str) -> Result<Option
         "api_key" => entry.credentials.get("default").cloned(),
         "model" => entry.model.clone(),
         "url" => entry.url.clone(),
-        other => return Err(format!("unknown provider field: {other}")),
+        opt if PROVIDER_OPTION_FIELDS.contains(&opt) => entry
+            .options
+            .get(opt)
+            .map(|v| match v {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            }),
+        other => {
+            return Err(format!(
+                "unknown provider field: {other} (expected one of: {}, {})",
+                PROVIDER_TOP_FIELDS.join(", "),
+                PROVIDER_OPTION_FIELDS.join(", ")
+            ));
+        }
     })
+}
+
+fn parse_option_value(field: &str, value: &str) -> Result<serde_json::Value, String> {
+    let trimmed = value.trim();
+    match field {
+        "temperature" => trimmed
+            .parse::<f64>()
+            .map(serde_json::Value::from)
+            .map_err(|_| format!("invalid temperature (expected number): {value}")),
+        "timeout_secs" | "max_tokens" | "num_ctx" | "num_predict" => trimmed
+            .parse::<u64>()
+            .map(serde_json::Value::from)
+            .map_err(|_| format!("invalid {field} (expected integer): {value}")),
+        _ => Ok(serde_json::Value::String(trimmed.to_string())),
+    }
+}
+
+fn write_providers_file(path: &Path, file: &ProvidersFile) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+    }
+    let json = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| format!("write {}: {e}", path.display()))
 }
 
 /// Mask a secret for display: keep the last 4 characters, replace the rest
@@ -240,6 +456,7 @@ mod tests {
                     credentials: BTreeMap::from([("default".into(), "global-key".into())]),
                 },
             )]),
+            ..Default::default()
         };
         let local = ProvidersFile {
             providers: BTreeMap::from([(
@@ -251,6 +468,7 @@ mod tests {
                     credentials: BTreeMap::new(),
                 },
             )]),
+            ..Default::default()
         };
         let merged = ProvidersFile::merge_local_over(&global, &local);
         let openai = &merged.providers["openai"];
@@ -269,6 +487,7 @@ mod tests {
                     ..Default::default()
                 },
             )]),
+            ..Default::default()
         };
         let local = ProvidersFile {
             providers: BTreeMap::from([(
@@ -278,6 +497,7 @@ mod tests {
                     ..Default::default()
                 },
             )]),
+            ..Default::default()
         };
         let merged = ProvidersFile::merge_local_over(&global, &local);
         let creds = &merged.providers["openai"].credentials;
@@ -290,6 +510,7 @@ mod tests {
         let global = ProvidersFile::default();
         let local = ProvidersFile {
             providers: BTreeMap::from([("selfhosted".into(), ProviderConfig::default())]),
+            ..Default::default()
         };
         let merged = ProvidersFile::merge_local_over(&global, &local);
         assert!(merged.providers.contains_key("selfhosted"));
@@ -333,6 +554,7 @@ mod tests {
                     ..Default::default()
                 },
             )]),
+            ..Default::default()
         };
         assert_eq!(
             resolve_api_key(&providers, "openai", "default").as_deref(),
@@ -352,6 +574,7 @@ mod tests {
                     ..Default::default()
                 },
             )]),
+            ..Default::default()
         };
         assert_eq!(
             resolve_api_key(&providers, "anthropic", "default").as_deref(),
@@ -370,6 +593,7 @@ mod tests {
                     ..Default::default()
                 },
             )]),
+            ..Default::default()
         };
         assert_eq!(
             resolve_api_key(&providers, "openai", "personal").as_deref(),
@@ -442,6 +666,46 @@ mod tests {
     }
 
     #[test]
+    fn set_get_option_fields_roundtrip_as_typed_json() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.json");
+        set_field(&path, "openai", "temperature", "0.25").unwrap();
+        set_field(&path, "openai", "timeout_secs", "90").unwrap();
+        set_field(&path, "openai", "max_tokens", "2048").unwrap();
+        set_field(&path, "gigachat", "oauth_url", "https://oauth.example").unwrap();
+        set_field(&path, "ollama", "host", "http://127.0.0.1:11434").unwrap();
+        assert_eq!(
+            get_field(&path, "openai", "temperature").unwrap().as_deref(),
+            Some("0.25")
+        );
+        assert_eq!(
+            get_field(&path, "openai", "timeout_secs").unwrap().as_deref(),
+            Some("90")
+        );
+        let loaded = load_providers_file(&path).unwrap();
+        let openai = &loaded.providers["openai"];
+        assert_eq!(openai.temperature_or_default(), 0.25);
+        assert_eq!(openai.timeout_secs_or_default(), 90);
+        assert_eq!(openai.option_u64("max_tokens"), Some(2048));
+        assert_eq!(
+            loaded.providers["gigachat"].option_str("oauth_url"),
+            Some("https://oauth.example")
+        );
+        assert_eq!(
+            loaded.providers["ollama"].option_str("host"),
+            Some("http://127.0.0.1:11434")
+        );
+    }
+
+    #[test]
+    fn set_temperature_rejects_non_numeric() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.json");
+        let err = set_field(&path, "openai", "temperature", "hot").unwrap_err();
+        assert!(err.contains("invalid temperature"));
+    }
+
+    #[test]
     fn get_field_returns_none_for_missing_provider() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("config.json");
@@ -468,5 +732,88 @@ mod tests {
     fn mask_secret_fully_masks_short_values() {
         assert_eq!(mask_secret("abc"), "****");
         assert_eq!(mask_secret(""), "****");
+    }
+
+    #[test]
+    fn resolve_fix_ai_backend_defaults_to_openai() {
+        assert_eq!(
+            resolve_fix_ai_backend_from(&ProvidersFile::default()),
+            DEFAULT_FIX_AI_BACKEND
+        );
+    }
+
+    #[test]
+    fn resolve_fix_ai_backend_reads_config_and_aliases_claude() {
+        let file = ProvidersFile {
+            fix_ai: Some(FixAiConfig {
+                backend: Some("claude".into()),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(resolve_fix_ai_backend_from(&file), "anthropic");
+    }
+
+    #[test]
+    fn resolve_fix_ai_backend_unknown_falls_back() {
+        let file = ProvidersFile {
+            fix_ai: Some(FixAiConfig {
+                backend: Some("bogus".into()),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_fix_ai_backend_from(&file),
+            DEFAULT_FIX_AI_BACKEND
+        );
+    }
+
+    #[test]
+    fn local_fix_ai_backend_overrides_global() {
+        let global = ProvidersFile {
+            fix_ai: Some(FixAiConfig {
+                backend: Some("openai".into()),
+            }),
+            ..Default::default()
+        };
+        let local = ProvidersFile {
+            fix_ai: Some(FixAiConfig {
+                backend: Some("gigachat".into()),
+            }),
+            ..Default::default()
+        };
+        let merged = ProvidersFile::merge_local_over(&global, &local);
+        assert_eq!(resolve_fix_ai_backend_from(&merged), "gigachat");
+    }
+
+    #[test]
+    fn set_get_fix_ai_backend_roundtrip_preserves_providers() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.json");
+        set_field(&path, "openai", "api_key", "k").unwrap();
+        set_fix_ai_backend(&path, "gigachat").unwrap();
+        assert_eq!(
+            get_fix_ai_backend(&path).unwrap().as_deref(),
+            Some("gigachat")
+        );
+        assert_eq!(
+            get_field(&path, "openai", "api_key").unwrap().as_deref(),
+            Some("k")
+        );
+    }
+
+    #[test]
+    fn set_fix_ai_backend_rejects_unknown() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.json");
+        let err = set_fix_ai_backend(&path, "bogus").unwrap_err();
+        assert!(err.contains("unknown fix-ai backend"));
+    }
+
+    #[test]
+    fn canonicalize_fix_ai_backend_aliases_claude() {
+        assert_eq!(canonicalize_fix_ai_backend("claude"), "anthropic");
+        assert_eq!(canonicalize_fix_ai_backend("openai"), "openai");
+        assert!(is_known_fix_ai_backend("claude"));
+        assert!(!is_known_fix_ai_backend("bogus"));
     }
 }

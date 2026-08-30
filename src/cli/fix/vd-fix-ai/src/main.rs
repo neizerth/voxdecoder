@@ -3,11 +3,60 @@
 use clap::Parser;
 use vd_fix_ai::cli::Cli;
 use vd_fix_ai::run::{run, Backend, RunRequest};
-use vd_fix_ai::{GigaChatClient, OllamaClient, Strategy};
+use vd_fix_ai::{AnthropicClient, GigaChatClient, OllamaClient, OpenAiClient, Strategy};
 use vd_progress::{Progress, ProgressEvent, ProgressMode};
+use vd_providers::{
+    canonicalize_fix_ai_backend, load_providers, resolve_fix_ai_backend_from,
+    DEFAULT_FIX_AI_BACKEND,
+};
 
+const DEFAULT_OPENAI_MODEL: &str = "gpt-4o";
 const DEFAULT_GIGACHAT_MODEL: &str = "GigaChat";
+const DEFAULT_ANTHROPIC_MODEL: &str = "claude-3-5-sonnet-latest";
 const DEFAULT_OLLAMA_MODEL: &str = "hf.co/yandex/YandexGPT-5-Lite-8B-instruct-GGUF:Q4_K_M";
+
+fn hardcoded_model_for(backend: &str) -> &'static str {
+    match backend {
+        "ollama" => DEFAULT_OLLAMA_MODEL,
+        "gigachat" => DEFAULT_GIGACHAT_MODEL,
+        "anthropic" => DEFAULT_ANTHROPIC_MODEL,
+        _ => DEFAULT_OPENAI_MODEL,
+    }
+}
+
+/// CLI `--backend` > `fix_ai.backend` in config > hardcoded openai.
+fn resolve_backend(cli_backend: Option<&str>, working_dir: Option<&std::path::Path>) -> String {
+    if let Some(raw) = cli_backend {
+        return canonicalize_fix_ai_backend(raw).to_string();
+    }
+    match load_providers(working_dir) {
+        Ok(file) => resolve_fix_ai_backend_from(&file),
+        Err(_) => DEFAULT_FIX_AI_BACKEND.to_string(),
+    }
+}
+
+/// CLI `--model` > `providers.<backend>.model` > hardcoded default.
+fn resolve_model(
+    cli_model: Option<&str>,
+    backend: &str,
+    working_dir: Option<&std::path::Path>,
+) -> String {
+    if let Some(m) = cli_model {
+        return m.to_string();
+    }
+    if let Ok(file) = load_providers(working_dir) {
+        if let Some(m) = file
+            .providers
+            .get(backend)
+            .and_then(|c| c.model.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return m.to_string();
+        }
+    }
+    hardcoded_model_for(backend).to_string()
+}
 
 fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
@@ -18,17 +67,16 @@ fn main() -> std::process::ExitCode {
         .filter_map(|s| Strategy::parse(s))
         .collect();
 
-    let model = cli.model.clone().unwrap_or_else(|| {
-        if cli.backend == "ollama" {
-            DEFAULT_OLLAMA_MODEL.to_string()
-        } else {
-            DEFAULT_GIGACHAT_MODEL.to_string()
-        }
-    });
-    let host = cli
-        .host
+    let working_dir = cli
+        .working_dir
         .clone()
-        .unwrap_or_else(|| OllamaClient::default_host().to_string());
+        .or_else(|| cli.input.parent().map(std::path::Path::to_path_buf));
+    let backend_name = resolve_backend(cli.backend.as_deref(), working_dir.as_deref());
+    let model = resolve_model(cli.model.as_deref(), &backend_name, working_dir.as_deref());
+    let host = cli.host.clone().unwrap_or_else(|| {
+        // CLI omit → providers.ollama.url / options.host → localhost default.
+        OllamaClient::from_config(working_dir.as_deref()).host().to_string()
+    });
 
     if cli.dry_run {
         let plan = serde_json::json!({
@@ -36,9 +84,9 @@ fn main() -> std::process::ExitCode {
             "output": cli.output.as_ref().map(|p| p.display().to_string())
                 .unwrap_or_else(|| vd_fix_ai::run::default_output_path(&cli.input).display().to_string()),
             "strategies": cli.strategy,
-            "backend": cli.backend,
+            "backend": backend_name,
             "model": model,
-            "host": if cli.backend == "ollama" { Some(host.clone()) } else { None },
+            "host": if backend_name == "ollama" { Some(host.clone()) } else { None },
             "overwrite": cli.overwrite,
         });
         if cli.json {
@@ -59,23 +107,42 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::from(err.exit_code());
     }
 
-    let working_dir = cli
-        .working_dir
-        .clone()
-        .or_else(|| cli.input.parent().map(std::path::Path::to_path_buf));
-    let backend = if cli.backend == "ollama" {
-        Backend::Ollama(OllamaClient::new(host))
-    } else {
-        match GigaChatClient::from_config(working_dir.as_deref()) {
+    let backend = match backend_name.as_str() {
+        "ollama" => {
+            if cli.host.is_some() {
+                Backend::Ollama(OllamaClient::new(host))
+            } else {
+                Backend::Ollama(OllamaClient::from_config(working_dir.as_deref()))
+            }
+        }
+        "gigachat" => match GigaChatClient::from_config(working_dir.as_deref()) {
             Ok(client) => Backend::GigaChat(client),
             Err(err) => {
                 eprintln!("error: {err}");
                 return std::process::ExitCode::from(4);
             }
-        }
+        },
+        "anthropic" => match AnthropicClient::from_config(working_dir.as_deref()) {
+            Ok(client) => Backend::Anthropic(client),
+            Err(err) => {
+                eprintln!("error: {err}");
+                return std::process::ExitCode::from(4);
+            }
+        },
+        _ => match OpenAiClient::from_config(working_dir.as_deref()) {
+            Ok(client) => Backend::OpenAi(client),
+            Err(err) => {
+                eprintln!("error: {err}");
+                return std::process::ExitCode::from(4);
+            }
+        },
     };
 
-    let progress_mode = if cli.quiet { ProgressMode::None } else { ProgressMode::Text };
+    let progress_mode = if cli.quiet {
+        ProgressMode::None
+    } else {
+        ProgressMode::Text
+    };
     let progress = Progress::from_env(progress_mode);
     let input_s = cli.input.display().to_string();
     progress.emit(&ProgressEvent::Start {

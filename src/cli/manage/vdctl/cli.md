@@ -148,6 +148,33 @@ vdctl discover --json
 
 ```bash
 vdctl config get | set | edit | path | list
+vdctl config set fix-ai.backend openai|gigachat|anthropic|ollama   # default Tier 2 polish backend
+vdctl config set fix-ai.backend gigachat --global                  # same, user-wide
+
+# Per-provider defaults (used by fix-ai + cloud postprocess)
+vdctl config set openai.api_key sk-...
+vdctl config set openai.model gpt-4o
+vdctl config set openai.temperature 0.1
+vdctl config set openai.timeout_secs 120
+vdctl config set openai.max_tokens 4096          # optional; omit = provider default / formula
+vdctl config set openai.url https://api.openai.com/v1/chat/completions
+
+vdctl config set gigachat.api_key ...
+vdctl config set gigachat.model GigaChat
+vdctl config set gigachat.temperature 0.1
+vdctl config set gigachat.oauth_url https://ngw.devices.sberbank.ru:9443/api/v2/oauth
+vdctl config set gigachat.scope GIGACHAT_API_PERS
+
+vdctl config set anthropic.api_key ...           # alias: claude.*
+vdctl config set anthropic.model claude-3-5-sonnet-latest
+vdctl config set anthropic.max_tokens 4096
+
+vdctl config set ollama.host http://localhost:11434   # or ollama.url
+vdctl config set ollama.model hf.co/yandex/YandexGPT-5-Lite-8B-instruct-GGUF:Q4_K_M
+vdctl config set ollama.num_ctx 4096
+vdctl config set ollama.num_predict 1400              # max clamp for auto-sized predict
+
+vdctl config get openai.model
 vdctl dev init                 # workspace= + symlink onto ~/.cargo/bin
 vdctl link                     # refresh PATH symlink after rebuild
 ```

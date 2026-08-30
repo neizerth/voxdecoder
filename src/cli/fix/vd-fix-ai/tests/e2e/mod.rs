@@ -47,7 +47,67 @@ fn dry_run_prints_plan_without_network() {
         .assert()
         .success()
         .stdout(predicate::str::contains("meeting.md"))
-        .stdout(predicate::str::contains("remove-fillers"));
+        .stdout(predicate::str::contains("remove-fillers"))
+        .stdout(predicate::str::contains("\"backend\": \"openai\""))
+        .stdout(predicate::str::contains("\"model\": \"gpt-4o\""));
+}
+
+#[test]
+fn dry_run_honors_fix_ai_backend_from_local_config() {
+    let dir = TempDir::new().unwrap();
+    let input = dir.path().join("meeting.md");
+    fs::write(&input, "**A**\nПривет.").unwrap();
+    fs::write(
+        dir.path().join("voxdecoder.config.json"),
+        r#"{"fix_ai":{"backend":"gigachat"}}"#,
+    )
+    .unwrap();
+
+    bin()
+        .args(["-i"])
+        .arg(&input)
+        .args([
+            "-w",
+            dir.path().to_str().unwrap(),
+            "--strategy",
+            "make-natural",
+            "--dry-run",
+            "--json",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"backend\": \"gigachat\""))
+        .stdout(predicate::str::contains("\"model\": \"GigaChat\""));
+}
+
+#[test]
+fn dry_run_cli_backend_overrides_config() {
+    let dir = TempDir::new().unwrap();
+    let input = dir.path().join("meeting.md");
+    fs::write(&input, "**A**\nПривет.").unwrap();
+    fs::write(
+        dir.path().join("voxdecoder.config.json"),
+        r#"{"fix_ai":{"backend":"gigachat"}}"#,
+    )
+    .unwrap();
+
+    bin()
+        .args(["-i"])
+        .arg(&input)
+        .args([
+            "-w",
+            dir.path().to_str().unwrap(),
+            "--backend",
+            "anthropic",
+            "--strategy",
+            "make-natural",
+            "--dry-run",
+            "--json",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"backend\": \"anthropic\""))
+        .stdout(predicate::str::contains("\"model\": \"claude-3-5-sonnet-latest\""));
 }
 
 #[test]

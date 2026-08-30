@@ -11,7 +11,11 @@ use clap::Parser;
 #[command(after_help = "Examples:\n  \
 vd-fix-ai -i meeting.md --strategy remove-fillers\n  \
 vd-fix-ai -i meeting.md --strategy make-natural --strategy remove-fillers\n  \
-vd-fix-ai -i meeting.md --strategy remove-fillers --backend ollama --model hf.co/yandex/YandexGPT-5-Lite-8B-instruct-GGUF:Q4_K_M")]
+vd-fix-ai -i meeting.md --strategy remove-fillers --backend gigachat\n  \
+vd-fix-ai -i meeting.md --strategy remove-fillers --backend anthropic\n  \
+vd-fix-ai -i meeting.md --strategy remove-fillers --backend ollama --model hf.co/yandex/YandexGPT-5-Lite-8B-instruct-GGUF:Q4_K_M\n\n\
+Default backend: `vdctl config set fix-ai.backend openai|gigachat|anthropic|ollama`\n\
+(or `--backend` / job `options.backend`). Hardcoded fallback: openai.")]
 pub struct Cli {
     #[arg(short = 'i', long = "input", required = true)]
     pub input: PathBuf,
@@ -25,21 +29,28 @@ pub struct Cli {
     /// none" — Skip means don't invoke this tool at all).
     #[arg(long = "strategy", required = true, value_parser = ["make-natural", "remove-fillers"])]
     pub strategy: Vec<String>,
-    /// `gigachat` (cloud, default — switched from Ollama, too slow on Apple
-    /// M1) or `ollama` (fully local, kept as an alternative — e.g.
-    /// YandexGPT-5-Lite-8B, still supported, just not the default anymore).
-    #[arg(long = "backend", default_value = "gigachat", value_parser = ["gigachat", "ollama"])]
-    pub backend: String,
-    /// Model name/tag. Backend-specific default when omitted: `GigaChat`
-    /// for the `gigachat` backend, `hf.co/yandex/YandexGPT-5-Lite-8B-instruct-GGUF:Q4_K_M`
-    /// for `ollama`.
+    /// `openai` / `gigachat` / `anthropic` (alias `claude`) / `ollama`.
+    /// When omitted, uses `fix_ai.backend` from `voxdecoder.config.json`
+    /// (local over global), then hardcoded `openai`.
+    #[arg(long = "backend", value_parser = ["openai", "gigachat", "anthropic", "claude", "ollama"])]
+    pub backend: Option<String>,
+    /// Model name/tag. Resolution: CLI `--model` >
+    /// `providers.<backend>.model` (via `vdctl config set <backend>.model`) >
+    /// hardcoded default (`gpt-4o` / `GigaChat` /
+    /// `claude-3-5-sonnet-latest` /
+    /// `hf.co/yandex/YandexGPT-5-Lite-8B-instruct-GGUF:Q4_K_M`).
+    /// Other tunables (`temperature`, `timeout_secs`, `max_tokens`,
+    /// `host`/`url`, `oauth_url`/`scope`, `num_ctx`/`num_predict`) live on
+    /// the same provider entry — see `vdctl config set <provider>.<field>`.
     #[arg(long = "model")]
     pub model: Option<String>,
-    /// Ollama host, e.g. `http://localhost:11434` (ignored for `--backend gigachat`).
+    /// Ollama host, e.g. `http://localhost:11434` (ignored for cloud backends).
+    /// When omitted, uses `providers.ollama.url` or `ollama.host` from config.
     #[arg(long = "host")]
     pub host: Option<String>,
-    /// Working directory for local `voxdecoder.config.json` (GigaChat credential
-    /// resolution — ADR 0022's config layering). Defaults to the input's parent.
+    /// Working directory for local `voxdecoder.config.json` (cloud credential
+    /// + fix-ai.backend resolution — ADR 0022's config layering). Defaults
+    /// to the input's parent.
     #[arg(short = 'w', long = "working-dir")]
     pub working_dir: Option<PathBuf>,
     /// Project materials dir (`vd-assets` bundle: `terms.yml` + `md/` — ADR
@@ -88,13 +99,45 @@ mod tests {
     }
 
     #[test]
-    fn defaults_backend_gigachat_no_fixed_model() {
+    fn backend_optional_when_omitted() {
         let cli =
             Cli::try_parse_from(["vd-fix-ai", "-i", "x.md", "--strategy", "make-natural"]).unwrap();
-        assert_eq!(cli.backend, "gigachat");
+        assert_eq!(cli.backend, None);
         assert_eq!(cli.model, None);
         assert_eq!(cli.language, "ru");
         assert!(cli.host.is_none());
+    }
+
+    #[test]
+    fn accepts_anthropic_and_claude_alias() {
+        for name in ["anthropic", "claude"] {
+            let cli = Cli::try_parse_from([
+                "vd-fix-ai",
+                "-i",
+                "x.md",
+                "--strategy",
+                "make-natural",
+                "--backend",
+                name,
+            ])
+            .unwrap();
+            assert_eq!(cli.backend.as_deref(), Some(name));
+        }
+    }
+
+    #[test]
+    fn accepts_gigachat_backend() {
+        let cli = Cli::try_parse_from([
+            "vd-fix-ai",
+            "-i",
+            "x.md",
+            "--strategy",
+            "make-natural",
+            "--backend",
+            "gigachat",
+        ])
+        .unwrap();
+        assert_eq!(cli.backend.as_deref(), Some("gigachat"));
     }
 
     #[test]
@@ -111,7 +154,7 @@ mod tests {
             "hf.co/yandex/YandexGPT-5-Lite-8B-instruct-GGUF:Q4_K_M",
         ])
         .unwrap();
-        assert_eq!(cli.backend, "ollama");
+        assert_eq!(cli.backend.as_deref(), Some("ollama"));
         assert_eq!(
             cli.model.as_deref(),
             Some("hf.co/yandex/YandexGPT-5-Lite-8B-instruct-GGUF:Q4_K_M")

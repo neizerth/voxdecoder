@@ -74,11 +74,11 @@ If both a file and a URL appear, ask which one to use (XOR InputSource).
      3. **2.0×** → `speed: 2.0`
      4. **2.2×** → `speed: 2.2`
    - Prefer 1× for quality; speedup trades accuracy for wall time.
-4. **Local AI style-polish pass** (ADR 0020 Tier 2, on by default) — after the deterministic `fix-*` stages, the Runtime runs one more pass locally through Ollama (currently `YandexGPT-5-Lite-8B`, no cloud, no data leaves the machine) that removes filler words and makes phrasing more natural, writing back into the same transcript file. Ask the user once, as a **numbered choice** (see **Choices UX**):
+4. **AI style-polish pass** (ADR 0020 Tier 2, on by default) — after the deterministic `fix-*` stages, the Runtime runs one more pass through the configured fix-ai backend (default OpenAI `gpt-4o`; set via `vdctl config set fix-ai.backend openai|gigachat|anthropic|ollama`) that removes filler words and makes phrasing more natural, writing back into the same transcript file. Ask the user once, as a **numbered choice** (see **Choices UX**):
    1. **Use it** (default) → omit `no_ai` / pass `no_ai: false`
    2. **Skip it** (deterministic cleanup only, faster, more literal) → `no_ai: true`
    Name the model when asking, so the user knows what's actually running. Skip this question if the user already said "no AI" / «без ИИ» / similar anywhere earlier in the conversation — just pass `no_ai: true` directly.
-5. **Cloud postprocess** (ADR 0022, off by default) — if a `prompts/` folder exists next to the media with one or more `<n>.<provider>.md` / `<name>.<provider>.md` files, ask **explicitly** before using it — this is different from step 4: it sends the transcript to a third-party API (OpenAI / Anthropic / GigaChat), not a local model. State plainly what's about to happen ("this will send the transcript to OpenAI"), as a **numbered choice**:
+5. **Cloud postprocess** (ADR 0022, off by default) — if a `prompts/` folder exists next to the media with one or more `<n>.<provider>.md` / `<name>.<provider>.md` files, ask **explicitly** before using it — this is different from step 4: extra prompt-file chain via OpenAI / Anthropic / GigaChat. State plainly what's about to happen ("this will send the transcript to OpenAI"), as a **numbered choice**:
    1. **Skip it** (default) → omit `cloud_postprocess` / pass `false`
    2. **Use it** → `cloud_postprocess: true`
    Never default to "use it" — this needs a real yes, not silence. If there's no `prompts/` folder (or it's empty), skip this question entirely — nothing to offer.

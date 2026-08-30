@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Optional generative style-polish pass (ADR 0020 Tier 2) — on by default, GigaChat cloud backend (Ollama backend kept as a local-only alternative)"
+description = "Optional generative style-polish pass (ADR 0020 Tier 2) — on by default, OpenAI cloud backend by default (override via vdctl fix-ai.backend / --backend; GigaChat, Anthropic, Ollama kept as alternatives)"
 publish = false
 
 [[bin]]
@@ -28,6 +28,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-pemfile = "2"
 webpki-roots = "0.26"
 vd-progress = { path = "../../../crates/vd-progress" }
+vd-providers = { path = "../../../crates/vd-providers" }
 vd-postprocess = { path = "../../process/vd-postprocess" }
 vd-assets = { path = "../../process/vd-assets" }
 

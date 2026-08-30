@@ -1919,6 +1919,10 @@ fn run_fix_ai(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
             args.push(s.clone());
         }
     }
+    if let Some(backend) = req.options.get("backend").and_then(ArgValue::as_string) {
+        args.push("--backend".into());
+        args.push(backend);
+    }
     if let Some(model) = req.options.get("model").and_then(ArgValue::as_string) {
         args.push("--model".into());
         args.push(model);
@@ -1927,6 +1931,8 @@ fn run_fix_ai(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
         args.push("--host".into());
         args.push(host);
     }
+    args.push("-w".into());
+    args.push(req.working_dir.display().to_string());
     // Attach project materials (terms/glossary) only when they exist — same
     // `context_assets` dir vd-fix-asr/vd-fix-terms already attach.
     if let Some(ctx) = &req.context_assets {

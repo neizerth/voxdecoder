@@ -1,18 +1,16 @@
-//! GigaChat cloud HTTP client — the new default Tier 2 backend (ADR 0020,
-//! switched from local Ollama because it was too slow on Apple M1). OAuth2
-//! client-credentials exchange (static "Authorization key" → short-lived
-//! Bearer token) mirrors the proven flow already shipped in `vd-postprocess`
-//! (`src/cli/process/vd-postprocess/src/postprocess/runner.rs`,
-//! `GigaChatRunner`/`gigachat_oauth_token`) — not re-derived here, just
-//! re-implemented client-side since that runner type isn't `pub`. Credential
-//! resolution reuses `vd_postprocess::config::providers` directly (same
+//! GigaChat cloud HTTP client — optional Tier 2 backend (`--backend gigachat`).
+//! OAuth2 client-credentials exchange (static "Authorization key" → short-lived
+//! Bearer token) mirrors the proven flow already shipped in `vd-postprocess`.
+//! Credential resolution reuses `vd_providers` (same
 //! `providers.gigachat.credentials` / `VOXDECODER_GIGACHAT_API_KEY` as ADR
-//! 0022's cloud postprocess) — one config surface, not two.
+//! 0022). Tunables via `vdctl config set gigachat.<field>`: `model`, `url`,
+//! `oauth_url`, `scope`, `temperature`, `timeout_secs`.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
+use vd_providers::{ProviderConfig, DEFAULT_TEMPERATURE, DEFAULT_TIMEOUT_SECS};
 
 /// Minzdrav/Sber root+sub CA (Russian Trusted Root CA), needed because
 /// GigaChat's endpoints are signed by it and it isn't in Mozilla's public CA
@@ -23,7 +21,7 @@ use serde::Serialize;
 const SBER_ROOT_CA_PEM: &[u8] = include_bytes!("../sber_root_ca.pem");
 const SBER_SUB_CA_PEM: &[u8] = include_bytes!("../sber_sub_ca.pem");
 
-fn sber_trusting_agent() -> ureq::Agent {
+fn sber_trusting_agent(timeout_secs: u64) -> ureq::Agent {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     for pem in [SBER_ROOT_CA_PEM, SBER_SUB_CA_PEM] {
@@ -35,7 +33,7 @@ fn sber_trusting_agent() -> ureq::Agent {
         .with_root_certificates(roots)
         .with_no_client_auth();
     ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(120))
+        .timeout(Duration::from_secs(timeout_secs.max(1)))
         .tls_config(Arc::new(tls_config))
         .build()
 }
@@ -46,6 +44,7 @@ pub struct GigaChatClient {
     oauth_url: String,
     scope: String,
     chat_url: String,
+    temperature: f64,
     agent: ureq::Agent,
 }
 
@@ -104,45 +103,69 @@ impl GigaChatClient {
         chat_url: impl Into<String>,
         scope: impl Into<String>,
     ) -> Self {
-        let agent = sber_trusting_agent();
+        Self::with_settings(
+            auth_key,
+            oauth_url,
+            chat_url,
+            scope,
+            DEFAULT_TEMPERATURE,
+            DEFAULT_TIMEOUT_SECS,
+        )
+    }
+
+    pub fn with_settings(
+        auth_key: impl Into<String>,
+        oauth_url: impl Into<String>,
+        chat_url: impl Into<String>,
+        scope: impl Into<String>,
+        temperature: f64,
+        timeout_secs: u64,
+    ) -> Self {
         Self {
             auth_key: auth_key.into(),
             oauth_url: oauth_url.into(),
             scope: scope.into(),
             chat_url: chat_url.into(),
-            agent,
+            temperature,
+            agent: sber_trusting_agent(timeout_secs),
         }
     }
 
-    /// Resolve the auth key via `vd_postprocess::config::providers` (env var
-    /// first, then local/global `voxdecoder.config.json`) and build a client
-    /// using any `providers.gigachat.url`/`oauth_url`/`scope` overrides found
-    /// there. `project_root` is the working directory whose local config (if
-    /// any) applies — pass `None` when there is no project scope.
+    /// Resolve credentials + tunables from `providers.gigachat`.
     pub fn from_config(project_root: Option<&std::path::Path>) -> Result<Self, GigaChatError> {
-        let providers = vd_postprocess::config::providers::load_providers(project_root)
+        let providers = vd_providers::load_providers(project_root)
             .map_err(|_| GigaChatError::MissingCredential)?;
-        let api_key = vd_postprocess::config::providers::resolve_api_key(
-            &providers,
-            "gigachat",
-            "default",
-        )
-        .ok_or(GigaChatError::MissingCredential)?;
-        let cfg = providers.providers.get("gigachat");
+        let api_key = vd_providers::resolve_api_key(&providers, "gigachat", "default")
+            .ok_or(GigaChatError::MissingCredential)?;
+        let cfg = providers
+            .providers
+            .get("gigachat")
+            .cloned()
+            .unwrap_or_default();
+        Ok(Self::from_provider_config(api_key, &cfg))
+    }
+
+    fn from_provider_config(api_key: String, cfg: &ProviderConfig) -> Self {
         let chat_url = cfg
-            .and_then(|c| c.url.clone())
+            .url
+            .clone()
             .unwrap_or_else(|| Self::default_chat_url().to_string());
         let oauth_url = cfg
-            .and_then(|c| c.options.get("oauth_url"))
-            .and_then(|v| v.as_str())
+            .option_str("oauth_url")
             .map(str::to_string)
             .unwrap_or_else(|| Self::default_oauth_url().to_string());
         let scope = cfg
-            .and_then(|c| c.options.get("scope"))
-            .and_then(|v| v.as_str())
+            .option_str("scope")
             .map(str::to_string)
             .unwrap_or_else(|| Self::default_scope().to_string());
-        Ok(Self::with_endpoints(api_key, oauth_url, chat_url, scope))
+        Self::with_settings(
+            api_key,
+            oauth_url,
+            chat_url,
+            scope,
+            cfg.temperature_or_default(),
+            cfg.timeout_secs_or_default(),
+        )
     }
 
     fn oauth_token(&self) -> Result<String, GigaChatError> {
@@ -172,14 +195,21 @@ impl GigaChatClient {
             .ok_or_else(|| GigaChatError::Oauth("no access_token in response".into()))
     }
 
-    /// One-shot generation. `model`/`input_chars` mirror `OllamaClient::generate`'s
-    /// signature so both backends can sit behind the same call site in `run.rs`.
-    pub fn generate(&self, model: &str, prompt: &str, _input_chars: usize) -> Result<String, GigaChatError> {
+    /// One-shot generation. Signature matches the other fix-ai backends.
+    pub fn generate(
+        &self,
+        model: &str,
+        prompt: &str,
+        _input_chars: usize,
+    ) -> Result<String, GigaChatError> {
         let access_token = self.oauth_token()?;
         let body = ChatRequest {
             model,
-            messages: [ChatMessage { role: "user", content: prompt }],
-            temperature: 0.1,
+            messages: [ChatMessage {
+                role: "user",
+                content: prompt,
+            }],
+            temperature: self.temperature,
         };
         let auth = format!("Bearer {access_token}");
         let resp = self
@@ -188,7 +218,9 @@ impl GigaChatClient {
             .set("Authorization", &auth)
             .send_json(&body)
             .map_err(|e| match e {
-                ureq::Error::Transport(t) => GigaChatError::Unreachable(self.chat_url.clone(), t.to_string()),
+                ureq::Error::Transport(t) => {
+                    GigaChatError::Unreachable(self.chat_url.clone(), t.to_string())
+                }
                 ureq::Error::Status(code, resp) => {
                     let text = resp.into_string().unwrap_or_default();
                     GigaChatError::Backend(format!("HTTP {code}: {text}"))
@@ -200,7 +232,9 @@ impl GigaChatClient {
         v.pointer("/choices/0/message/content")
             .and_then(|c| c.as_str())
             .map(str::to_string)
-            .ok_or_else(|| GigaChatError::InvalidResponse(format!("unexpected response shape: {v}")))
+            .ok_or_else(|| {
+                GigaChatError::InvalidResponse(format!("unexpected response shape: {v}"))
+            })
     }
 }
 

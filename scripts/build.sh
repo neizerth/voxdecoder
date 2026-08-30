@@ -6,15 +6,21 @@
 #   Linux / Docker / --cpu → no Metal
 #   CUDA features → future (--cuda when wired)
 #
-# Before build, drops stale `target/` junk (default: untouched ≥14 days) so debug+
-# release deps do not grow without bound. Override: VD_SWEEP_DAYS=7, disable:
-# VD_SWEEP=0 or --no-sweep. Prefer `cargo install cargo-sweep` for a proper sweep.
+# Disk hygiene (target/ grows fast with debug+release deps):
+#   Before: drop stale junk (default: untouched ≥7 days). Prefer
+#           `cargo install cargo-sweep` for a proper sweep.
+#   After:  always drop `incremental/` (rebuild speed only). On --release,
+#           also drop `target/debug` so a release build does not leave a
+#           second multi-GB tree behind.
+#   Override: VD_SWEEP_DAYS=3, disable all: VD_SWEEP=0 or --no-sweep,
+#             keep debug after release: VD_KEEP_DEBUG=1 or --keep-debug.
 #
 # Usage:
-#   ./scripts/build.sh              # --release + host defaults
+#   ./scripts/build.sh              # --release + host defaults + hygiene
 #   ./scripts/build.sh --debug
 #   ./scripts/build.sh --cpu        # force CPU (Docker / CI Linux)
 #   ./scripts/build.sh --no-sweep   # skip target hygiene
+#   ./scripts/build.sh --keep-debug # release build, keep target/debug
 #   ./scripts/build.sh -- <extra cargo args>
 set -euo pipefail
 
@@ -22,8 +28,10 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 profile=(--release)
+is_release=1
 force_cpu=0
 do_sweep=1
+keep_debug=0
 features=()
 packages=(
   -p vdctl
@@ -31,6 +39,7 @@ packages=(
   -p vd-mcp
   -p vd-pipeline
   -p vd-meeting
+  -p vd-audio
   -p vd-preprocess
   -p vd-postprocess
   -p vd-url
@@ -39,6 +48,7 @@ packages=(
   -p vd-gigaam
   -p vd-fix-casing
   -p vd-fix-asr
+  -p vd-fix-ai
   -p vd-fix-disfluency
   -p vd-fix-terms
   -p vd-fix-layout
@@ -50,10 +60,12 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --debug | --dev)
       profile=()
+      is_release=0
       shift
       ;;
     --release)
       profile=(--release)
+      is_release=1
       shift
       ;;
     --cpu)
@@ -62,6 +74,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --no-sweep)
       do_sweep=0
+      shift
+      ;;
+    --keep-debug)
+      keep_debug=1
       shift
       ;;
     --cuda)
@@ -87,9 +103,24 @@ fi
 if [[ "${VD_SWEEP:-1}" == "0" ]]; then
   do_sweep=0
 fi
+if [[ "${VD_KEEP_DEBUG:-0}" == "1" ]]; then
+  keep_debug=1
+fi
+
+drop_incremental() {
+  [[ -d target ]] || return 0
+  local n=0
+  while IFS= read -r -d '' entry; do
+    rm -rf "$entry"
+    n=$((n + 1))
+  done < <(find target -type d -name incremental -print0 2>/dev/null || true)
+  if [[ "$n" -gt 0 ]]; then
+    echo "build.sh: dropped ${n} incremental/ tree(s)" >&2
+  fi
+}
 
 sweep_old_target() {
-  local days="${VD_SWEEP_DAYS:-14}"
+  local days="${VD_SWEEP_DAYS:-7}"
   [[ -d target ]] || return 0
 
   if cargo sweep -h >/dev/null 2>&1; then
@@ -111,7 +142,22 @@ sweep_old_target() {
   done < <(find target -type d -name incremental -print0 2>/dev/null || true)
 }
 
+post_build_hygiene() {
+  [[ "$do_sweep" -eq 1 ]] || return 0
+  drop_incremental
+  # Release build already produced the bins we ship — debug tree is a second
+  # multi-GB copy that quietly fills laptops. Keep with --keep-debug / VD_KEEP_DEBUG=1.
+  if [[ "$is_release" -eq 1 && "$keep_debug" -eq 0 && -d target/debug ]]; then
+    local before
+    before="$(du -sh target/debug 2>/dev/null | awk '{print $1}')"
+    echo "build.sh: removing target/debug (${before:-?}) after release build" >&2
+    rm -rf target/debug
+  fi
+}
+
 if [[ "$do_sweep" -eq 1 ]]; then
+  # Free space before compile so a full workspace build does not OOM the disk.
+  drop_incremental
   sweep_old_target
 fi
 
@@ -130,4 +176,8 @@ fi
 if [[ ${#extra[@]} -gt 0 ]]; then
   cmd+=("${extra[@]}")
 fi
-exec "${cmd[@]}"
+
+echo "build.sh: ${cmd[*]}" >&2
+"${cmd[@]}"
+post_build_hygiene
+echo "build.sh: done — $(du -sh target 2>/dev/null | awk '{print $1}') in target/" >&2
