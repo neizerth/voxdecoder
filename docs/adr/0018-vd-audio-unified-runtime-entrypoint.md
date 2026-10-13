@@ -51,7 +51,9 @@ New crate at `src/cli/process/vd-audio` (workspace member, binary `vd-audio`), a
 
 ### C. Dispatch mechanism: Runtime API, not local `Executor`, not subprocess shelling
 
-`vd-audio` depends on `vd-srv` as a library (same pattern `vdctl`/`vd-mcp` already use — see `vd-mcp/src/client/mod.rs`), not on `vd-pipeline`/`vd-meeting` as libraries and not on shelling out to their binaries.
+`vd-audio` depends on `vd-srv` as a library (same pattern `vdctl`/`vd-mcp` already use — see `vd-mcp/src/client/mod.rs`) and does not shell out to `vd-pipeline` or `vd-meeting`.
+
+Shipped correction: the crate also depends on `vd-pipeline`, and only for `vd_pipeline::interactive::run`. It does not link `vd-meeting` and does not call the Executor. The earlier “never links `vd-pipeline`” sentence is superseded by that interactive-only dependency.
 
 Flow:
 1. Resolve the Runtime endpoint via `vd_srv::api::resolve_endpoint` (same `VD_TRANSPORT` / `VD_SOCKET` / `VD_TCP` env vars and config precedence `vdctl`/`vd-mcp` already honor — one endpoint-resolution story workspace-wide, not a fourth reimplementation).

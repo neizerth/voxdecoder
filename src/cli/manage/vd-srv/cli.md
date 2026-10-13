@@ -327,7 +327,7 @@ First-class keys:
 | `socket` | Unix domain socket path |
 | `tcp` | Optional TCP bind (`127.0.0.1:7701`) |
 | `pipe` | Windows named pipe path (stub until implemented) |
-| `http` | Reserved for HTTP/WebSocket bridge |
+| `http` | HTTP REST, SSE, and OpenAPI bind. Off by default. A WebSocket bridge is not shipped |
 | `retention` | `artifacts` / `logs` / `events` TTLs |
 | `history` | How many terminal Jobs to keep indexed |
 | `log_level` | Server log verbosity |
@@ -346,7 +346,7 @@ resource_classes:
     capacity: 64GB
 ```
 
-Example `retention`:
+Default `retention` (these values are the server defaults, not a sample):
 
 ```yaml
 retention:

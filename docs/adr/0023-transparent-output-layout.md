@@ -1,6 +1,6 @@
 # ADR 0023 — Transparent Output Layout: Everything Visible in `out/`
 
-**Status:** Proposed. Decisions locked in (2026-08-08) — no code yet.
+**Status:** Implemented. Default stage files go to `{input_parent}/out` via `vd_artifact::paths::out_dir_for_input`. `{stem}.raw.md` is on by default; `vd-audio --ignore-raw` turns that copy off. `-o` / `--output-dir`, then `vd-audio` config `output_dir`, then `out/` is the precedence. `out-2` is only when a non-directory file named `out` blocks the folder. `$VD_HOME/cache/{key}` remains the resume cache, not the user-visible stage folder. Cloud postprocess still uses `.voxdecoder/work/` as scratch and writes finals into `out/`. The "no code yet" note below is superseded.
 **Type:** ADR
 **Date:** 2026-08-08
 
@@ -36,4 +36,4 @@ ADR 0022 introduced `out/` for exactly one file: the final transcript after clou
 
 ## Non-decisions (open, deferred to implementation)
 
-- No code, no crate/module changes, no flag definitions written yet — this ADR fixes the shape; implementation is a separate pass.
+- Superseded. The decisions above are in `vd_artifact::paths` and the pipeline output inference. This bullet described the ADR before that code landed.

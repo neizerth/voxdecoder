@@ -132,7 +132,7 @@ URL  →  vd-url  →  Artifacts  →  Runtime Planning API
 |---------|------|
 | **CLI** (`vd-url run` · `inspect` · `doctor`) | Human UX: URL → artifacts (or metadata-only); same library as Runtime |
 | **`use: import-url`** | Same library as a capability leaf on the Executor |
-| **Planning API** (`vd-srv`) | Resolves `InputSource.url` into an `import-url` step; never owns yt-dlp / HTTP SDKs |
+| **Planning API** (`vd-srv`) | Resolves `InputSource.url` to a local audio path before planning. Default plans do not insert `import-url`. An explicit Job step `use: import-url` still runs this library. The planner never owns yt-dlp / HTTP SDKs |
 
 ---
 
@@ -337,16 +337,12 @@ inputs:
 
 ## Runtime interaction
 
-The **Planning API** resolves URL-bearing InputSources into an `import-url` capability.
+The **Planning API** resolves a URL-bearing `InputSource` to a local audio path before it builds the Job. `plan.audio` and `plan.meeting` do not insert `use: import-url`. A Job that already contains that step still runs the same library.
 
 ```text
-InputSource.url (+ subtitles policy on the request)
+InputSource.url
   ↓
-Planning API
-  ↓
-use: import-url
-  ↓
-ImportResult artifacts
+resolve to a local audio path (before planning)
   ↓
 remainder of the Job DAG
 ```
@@ -381,7 +377,7 @@ Importers never make execution decisions.
 Often you need duration, language, chapters, or subtitle availability **without** downloading audio.
 
 ```bash
-vd-url inspect 'https://youtu.be/XXXXXXXXXXX'
+vd-url inspect -i 'https://youtu.be/XXXXXXXXXXX'
 # or
 vd-url run -i 'https://youtu.be/XXXXXXXXXXX' --metadata-only
 ```

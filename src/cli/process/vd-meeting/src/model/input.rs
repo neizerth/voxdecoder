@@ -67,7 +67,8 @@ pub struct InputSource {
     /// Local media / docs path. Empty when [`Self::url`] is set.
     #[serde(default)]
     pub path: PathBuf,
-    /// Online media — planner inserts `import-url`.
+    /// Online media. Planners resolve this to a local path before building the Job.
+    /// They do not insert `use: import-url`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

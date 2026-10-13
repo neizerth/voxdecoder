@@ -4,6 +4,8 @@
 **Type:** ADR
 **Date:** 2026-08-07
 
+The status line above is the contract. Later sentences that say this ADR is planning only, that `vd-audio` has no `--context`, or that `--no-context` is not built are the pre-implementation draft. They are superseded.
+
 **Related:**
 
 - [ADR 0010 — vd-fix-asr Local Transcript Cleanup](0010-vd-fix-asr-local-transcript-cleanup.md) (`--dictionary`, `.voxdecoder/asr-dictionary.yml` project layer)

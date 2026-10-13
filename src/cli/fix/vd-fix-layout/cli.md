@@ -266,7 +266,7 @@ writing
 
 ---
 
-## Job integration (planned)
+## Job integration
 
 Capability: `fix-layout` (kebab-case in Job YAML).
 
@@ -283,6 +283,6 @@ Prefer ArtifactRef inputs so the Executor can bind a TimeMap from the Job graph 
 
 The Executor may attach TimeMap from the same Job (preprocess / ASR / diarize artifact) when `use_timemap` is on.
 
-Default audio Job may append after `fix-terms` and before postprocess recipes once the crate ships.
+The default audio Job appends `fix-layout` after `fix-terms`.
 
 Also usable standalone on postprocess outputs (any long-form text artifact).

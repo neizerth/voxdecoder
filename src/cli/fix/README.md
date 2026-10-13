@@ -3,8 +3,8 @@
 Local post-processing for long-form text artifacts. Four tools, almost no overlap, one natural pipeline:
 
 ```text
-vd-fix-casing  →  vd-fix-asr  →  vd-fix-terms  →  vd-fix-layout
-   (form)           (words)          (terminology)       (layout)
+vd-fix-casing  →  vd-fix-asr  →  vd-fix-disfluency  →  vd-fix-terms  →  vd-fix-layout
+   (form)           (words)          (speech noise)         (terminology)       (layout)
 ```
 
 Relative to recipes:
@@ -36,7 +36,7 @@ All `vd-fix-*` CLIs share the same I/O contract so they can be chained:
 - **Input type == output type** (`txt→txt`, `json→json`, `srt→srt`, …).
 - Default output: `{stem}.fixed.{ext}`.
 - Shared UX: `run` / `config`, `--dry-run`, `--progress=json`, `--language`, priority CLI > config > default.
-- Optional packs: **`install` / `remove` / `list` / `info`** (same shape as `vd-gigaam`). Do not force `install` before `run` when a builtin exists.
+- Optional packs: **`install` / `remove` / `list` / `info`** only on the tools whose `cli.md` lists those commands. `vd-fix-terms` does not ship them yet. Do not force `install` before `run` when a builtin exists.
 
 Each binary documents an explicit **Guarantees** section. That contract is more important than the option list.
 
@@ -105,7 +105,7 @@ Normalizes **canonical terminology** to a single form. Spec: [vd-fix-terms/](vd-
 
 Applies **layout** (v1: paragraph breaks) to readable long-form text. Spec: [vd-fix-layout/](vd-fix-layout/) ([cli](vd-fix-layout/cli.md)).
 
-**Status: docs / planned.**
+**Status: implemented.** Workspace member. Default audio Job runs it after `fix-terms`.
 
 **Primary guarantee:**
 

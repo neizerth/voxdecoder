@@ -7,7 +7,7 @@ Shared crates: [`vd-artifact`](../../../crates/vd-artifact/), [`vd-output`](../.
 Rust gates: [RUST.md](RUST.md).  
 Languages beyond `ru` / `en`: [TODO-languages.md](TODO-languages.md).
 
-**Status: docs / planned.** Not a workspace member yet.
+**Status: implemented.** Workspace member: `src/cli/fix/vd-fix-casing`. Default audio Job runs it before `fix-asr`.
 
 ## Core rule
 

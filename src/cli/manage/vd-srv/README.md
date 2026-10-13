@@ -222,15 +222,16 @@ Enables replay, audit, `watch` / `events --follow`, and rebuilding projections.
 
 ```text
 JobQueued · JobStarted · JobWaitingResources
-NodePending · NodeWaitingDependencies · NodeWaitingResources
-NodeReady · NodeStarted · NodeProgress · NodeFinished
+NodeStarted · NodeCompleted · NodeFailed
 ArtifactProduced
-JobFinished · JobFailed · JobCancelled
+JobFinished · JobCompleted · JobFailed · JobCancelled
 ```
+
+Field name on each record is `kind`. Names that older notes listed and the engine does not emit (`NodePending`, `NodeWaitingDependencies`, `NodeWaitingResources`, `NodeReady`, `NodeProgress`, `NodeFinished`, `ServerStarted`, `WorkerChanged`, `QueueChanged`) are not part of the current event contract.
 
 ### Artifact Store
 
-Tracks produced artifacts: id · path · type · producer · timestamps.
+Tracks produced artifacts: id · path · kind · producer · timestamps. HTTP `GET /jobs/{id}/artifacts` returns the same records.
 
 Per Job: `artifacts.json`. CLI: `vd-srv artifacts <id>`.
 
@@ -238,11 +239,11 @@ Future: cache · deduplication · retention (see below).
 
 ### Scheduler
 
-**Capability-agnostic node scheduler.**
+**Current worker model is job granularity.** One worker runs a whole Job through the shared Executor (`run_job`). The Executor inside that Job schedules nodes and emits node events. A Runtime pool that dispatches individual nodes to separate workers is not shipped.
 
-Selection inputs: dependencies · priority · Resource Class availability · Worker availability.
+Selection inputs the in-job Executor uses: dependencies · priority · Resource Class availability.
 
-Never executes capability code. Dispatches **ready nodes** to the Worker Pool.
+The worker does not execute capability code itself. It hands the Job to the Executor. Resource-class leases exist on that job run. There is no separate Resource Manager process.
 
 ### Resource Manager
 

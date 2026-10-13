@@ -44,6 +44,19 @@ pub fn run_cloud_postprocess(
     }
 
     let providers = load_providers(project_root).map_err(PostprocessError::Other)?;
+    run_with_providers(transcript_path, prompts_dir, &providers)
+}
+
+fn run_with_providers(
+    transcript_path: &Path,
+    prompts_dir: &Path,
+    providers: &ProvidersFile,
+) -> Result<CloudRunOutcome, PostprocessError> {
+    let plan = discover_prompts(prompts_dir)?;
+    if plan.chain.is_empty() && plan.parallel.is_empty() {
+        return Ok(CloudRunOutcome { chain_output: None, parallel_outputs: Vec::new() });
+    }
+
     let transcript_text = std::fs::read_to_string(transcript_path)
         .map_err(|e| PostprocessError::Other(format!("read {}: {e}", transcript_path.display())))?;
     let work_dir = vd_artifact::paths::work_dir_for_input(transcript_path);
@@ -54,7 +67,7 @@ pub fn run_cloud_postprocess(
     if !plan.chain.is_empty() {
         let mut current = transcript_text.clone();
         for step in &plan.chain {
-            current = run_one_step(step, &current, &providers, &work_dir)?;
+            current = run_one_step(step, &current, providers, &work_dir)?;
         }
         let out_dir = vd_artifact::paths::out_dir_for_input(transcript_path);
         std::fs::create_dir_all(&out_dir)
@@ -72,7 +85,7 @@ pub fn run_cloud_postprocess(
         std::fs::create_dir_all(&out_dir)
             .map_err(|e| PostprocessError::Other(format!("mkdir {}: {e}", out_dir.display())))?;
         for step in &plan.parallel {
-            let result_text = run_one_step(step, &transcript_text, &providers, &work_dir)?;
+            let result_text = run_one_step(step, &transcript_text, providers, &work_dir)?;
             let final_path = out_dir.join(format!("{}.{}.md", step.name, step.provider_type));
             std::fs::write(&final_path, &result_text).map_err(|e| {
                 PostprocessError::Other(format!("write {}: {e}", final_path.display()))
@@ -159,17 +172,14 @@ mod tests {
 
     #[test]
     fn missing_credential_surfaces_as_unavailable_not_a_panic() {
-        // No providers configured anywhere (no env var, no config file) —
-        // stub-fallback path (resolve_runner) returns Unavailable for a real
-        // provider type, which must propagate as a clean error, not a panic
-        // or a silently-empty output.
-        std::env::remove_var("VOXDECODER_OPENAI_API_KEY");
+        // Empty provider file: do not read the developer global config or
+        // VOXDECODER_*_API_KEY. A real key there used to make this Ok.
         let dir = TempDir::new().unwrap();
         let transcript = dir.path().join("meeting.md");
         write(&transcript, "raw transcript");
         let prompts = dir.path().join("prompts");
         write(&prompts.join("1.openai.md"), "Clean this up:");
-        let err = run_cloud_postprocess(&transcript, &prompts, None).unwrap_err();
+        let err = run_with_providers(&transcript, &prompts, &ProvidersFile::default()).unwrap_err();
         assert!(matches!(err, PostprocessError::Unavailable(_)));
     }
 

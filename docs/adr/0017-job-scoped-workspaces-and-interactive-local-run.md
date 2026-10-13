@@ -113,7 +113,7 @@ Classification logic itself (step 2) is not reimplemented here in CLI-specific c
 
 ### E. Same wizard for plain audio via `vd-pipeline run`
 
-There is no separate `vd-audio` binary — `skills/vd-audio` already maps 1:1 onto `vd-pipeline`'s default Job. Rather than add a new CLI, extend `vd-pipeline run -i <file-or-dir>` with the same context-folder auto-detect (**F**) and a lighter interactive confirmation (single file: confirm/edit inferred name + speed + output path; no mix/participant classification since `vd-pipeline` is single-track). Keeps one binary per responsibility instead of proliferating CLIs.
+Superseded by ADR 0018: `vd-audio` is the unified local entrypoint and submits to the Runtime. This paragraph described the plan before that binary existed. `vd-pipeline run` remains the direct local CLI. Context-folder auto-detect (**F**) still applies to that local CLI.
 
 ### F. `context/` folder auto-detection — always on
 

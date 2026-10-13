@@ -1,0 +1,40 @@
+schema: spec-driven
+
+context: |
+  Language: en
+  All artifacts must be written in en.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  Project: VoxDecoder. Local speech-to-text, transcript cleanup, and derived artifacts.
+  Model: every capability is Artifact(s) → Artifact(s). Three executors share that model:
+  filter graph (vd-preprocess), capability DAG (vd-pipeline), recipe graph (vd-postprocess).
+  Runtime is vd-srv. Platform control is vdctl. MCP gateway is vd-mcp.
+  Unified local Runtime client is vd-audio. vd-pipeline and vd-meeting remain direct local CLIs.
+  Default project assets directory is .voxdecoder/ (md/ + terms.yml).
+  Override with $VD_PROJECT_DIR or VD_PROJECT_DIR= in .voxdecoder/env or .env.
+
+  openspec/specs/ is the behavioral source of truth, translated from existing materials
+  (cli.md, README core rules, docs/runtime.md, docs/input-source.md, docs/adr, skills).
+  Specs must stay in exact correspondence with those materials.
+  Do not invent behavior that the materials do not state.
+  When two materials disagree, keep both status lines visible in Purpose and follow the
+  more specific contract (cli.md over README; an ADR Decision over its Motivation).
+  CLI flags, RPC method names, exit codes, and error strings that a material specifies
+  are part of the contract. Rust module paths and file layout are not, unless a material
+  makes them user-visible.
+  A material marked Proposed or planned is still a spec. Purpose must quote that status.
+  Do not treat a proposed decision as already shipped.
+
+rules:
+  specs:
+    - One observable SHALL or MUST per requirement. Requirement description stays under 500 characters.
+    - Every requirement has at least one #### Scenario with **WHEN** and **THEN**.
+    - Do not drop a decision-table row, exit code, stated guarantee, or specified error from the source material.
+    - Do not add implementation steps, crate-internal names, or behavior the materials do not state.
+  proposal:
+    - Name capability paths exactly as they exist under openspec/specs/.
+    - A change that does not change behavior sets skip_specs true. Do not invent a requirement to satisfy validation.
+  design:
+    - Design records how. It does not restate or silently change the spec.
+  tasks:
+    - Every task maps to a requirement or a design decision already written in the change.

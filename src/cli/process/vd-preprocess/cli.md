@@ -199,7 +199,7 @@ vd-preprocess config set provider ffmpeg
 vd-preprocess config get provider
 ```
 
-Binary / model paths: env (`FFMPEG`, `VD_PREPROCESS_*`) + config — same pattern as other tools.
+Binary / model paths: env (`VD_FFMPEG`, else `ffmpeg` on `PATH`, plus `VD_PREPROCESS_*`) + config — same pattern as other tools.
 
 ---
 

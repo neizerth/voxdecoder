@@ -111,9 +111,9 @@ Speaker ids (`S0`, …) are **local to this artifact**. Resolving to real names 
 1. Resolve input; fail if missing (exit 3).
 2. Resolve backend (`provider` + `model`: CLI > Job options > config).
 3. Resolve assets (fail with install hint if missing).
-4. Load backend locally.
+4. Load backend locally. `stub` infers. `pyannote` and `nemo` accept install and then return unavailable: their local runtime is not wired.
 5. `--dry-run` → plan → exit 0.
-6. Infer → write SpeakerTimeline (with required `backend` metadata).
+6. Infer → write SpeakerTimeline (with required `backend` metadata). Non-stub providers fail before a timeline is written.
 7. Exit 0 / 1.
 
 ---

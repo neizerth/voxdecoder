@@ -78,7 +78,7 @@ The primary transport is local IPC.
 
 | Platform | Transport          |
 | -------- | ------------------ |
-| Windows  | Named Pipe         |
+| Windows  | TCP (`127.0.0.1:7701`). Named Pipe is not shipped |
 | Linux    | Unix Domain Socket |
 | macOS    | Unix Domain Socket |
 
@@ -272,7 +272,7 @@ Automatic selection:
 
 | Platform | Default            |
 | -------- | ------------------ |
-| Windows  | Named Pipe         |
+| Windows  | TCP (`127.0.0.1:7701`). Named Pipe is not shipped |
 | Linux    | Unix Domain Socket |
 | macOS    | Unix Domain Socket |
 

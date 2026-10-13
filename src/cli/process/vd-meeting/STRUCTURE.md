@@ -301,7 +301,7 @@ model →  Job DAG      →  binary (+ Executor when ready)
 |-------|--------|
 | participant tracks only | N **transcript** branches → `meeting-merge`; no `diarize` |
 | room only | transcript (+ diarize if auto) → `meeting-merge` |
-| room + tracks + auto | N track transcripts ∥ `diarize` from room → `meeting-merge` (**no** `room.text`) |
+| room + tracks + auto | N track transcripts ∥ room transcript + `diarize` → `meeting-merge` |
 | `enabled: false` | no `diarize` even with room timeline purpose |
 | context | `prepare-context` when `role: context` |
 | Job contract | Job validates via `vd-pipeline` resolve |

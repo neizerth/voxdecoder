@@ -122,6 +122,8 @@ ASR catalog:
 
 Short aliases: `rnnt` → `v2_rnnt`, `ctc` → `v2_ctc`, `e2e_rnnt` → `v3_e2e_rnnt`, `e2e_ctc` → `v3_e2e_ctc`.
 
+CTC names decode. RNNT names are accepted by the catalog and by `install` / `info` / `-m`. RNNT decode is still a stub (`gigaam/decoder/rnnt.rs`); a run that selects an RNNT model does not perform RNNT inference yet.
+
 Local checkpoint:
 
 ```bash

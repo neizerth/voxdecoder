@@ -10,7 +10,7 @@ use crate::participants::AdditionalParticipants;
 /// Resolve Runtime endpoint (simplified for I4).
 pub fn resolve_runtime_endpoint(
     transport: Option<&str>,
-    _socket: Option<&PathBuf>,
+    socket: Option<&PathBuf>,
     tcp: Option<&str>,
 ) -> Result<Endpoint, String> {
     let transport_str = transport
@@ -22,10 +22,13 @@ pub fn resolve_runtime_endpoint(
         .ok_or_else(|| format!("unknown transport: {}", transport_str))?;
 
     let tcp_opt = tcp.map(|s| s.to_string()).or_else(|| std::env::var("VD_TCP").ok());
+    let socket_opt = socket
+        .cloned()
+        .or_else(|| std::env::var("VD_SOCKET").ok().map(PathBuf::from));
 
     let data_dir = vd_srv::paths::data_dir();
 
-    resolve_endpoint(kind, None, None, tcp_opt.as_deref(), &data_dir)
+    resolve_endpoint(kind, socket_opt.as_deref(), None, tcp_opt.as_deref(), &data_dir)
         .map_err(|e| e.to_string())
 }
 

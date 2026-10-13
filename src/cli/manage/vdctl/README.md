@@ -17,7 +17,7 @@ vdctl is the manager of the local VoxDecoder installation.
 
 Not a binary manager.  
 Not a process manager.  
-Not a context / profile manager.
+Not a shell-profile manager. Named Context bundles are `vdctl context`.
 
 It manages the **installation** as a whole: place it on disk, keep it current, start and stop the Runtime that belongs to it, register MCP hosts, manage AI skills, manage assets, and diagnose health.
 

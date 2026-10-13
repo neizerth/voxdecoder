@@ -160,7 +160,7 @@ ASR / overwrite / parallelism are **CLI or config BuildOptions**, not fields und
 CLI: `--input role=room,path=meeting.wav,purposes=timeline`  
 (`purposes` values separated by `\|` when both needed).
 
-Defaults: participant → transcript; room + tracks → timeline only; room alone → transcript (+ timeline if diarization auto/true).
+Defaults: participant → transcript; room + tracks → transcript and timeline; room alone with diarization auto/true → transcript and timeline; room alone with diarization off → transcript.
 
 ### Meeting Model
 
@@ -170,7 +170,7 @@ Defaults: participant → transcript; room + tracks → timeline only; room alon
 | `participants.expected` | Bounds for speakers not in `known` |
 | `participants.constraints` | Global `min` / `max` / `genders` |
 | `diarization.enabled` | `auto` \| `true` \| `false` |
-| `alignment` | Nested `mode` (+ future knobs) |
+| `alignment` | Nested `mode` and `reference` (`auto`, `mix`, `timeline`, `none`) |
 
 ---
 
@@ -220,10 +220,10 @@ steps:
   - use: fix-overlap
     id: meeting.deduped
     inputs: [meeting]
-    # rewrites same meeting_….json when diarized
+    # rewrites the same meeting JSON when there are at least two text branches
 ```
 
-Each participant (or room-with-transcript) path is a **transcript branch**. A room mix with only `purpose: timeline` does **not** get ASR.
+Each participant (or room-with-transcript) path is a **transcript branch**. Default room purposes with participant tracks are transcript and timeline, so the room mix is transcribed and diarized. A room input whose purposes are only `timeline` does not get ASR.
 
 ---
 

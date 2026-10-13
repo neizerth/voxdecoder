@@ -5,7 +5,7 @@ Stack overview: [../README.md](../README.md) · [vd-pipeline](../vd-pipeline/) �
 Shared crates: [`vd-artifact`](../../../crates/vd-artifact/), [`vd-classify`](../../../crates/vd-classify/), [`vd-pipeline`](../vd-pipeline/) (`interactive` menu primitive only — not the Executor).
 ADR: [0018](../../../../docs/adr/0018-vd-audio-unified-runtime-entrypoint.md).
 
-**Status: proposed** (design only — see ADR 0018). Workspace member (planned): `src/cli/process/vd-audio`.
+**Status: implemented** (ADR 0018). Workspace member: `src/cli/process/vd-audio`.
 
 ## Core rule
 
@@ -78,7 +78,7 @@ Classification (`vd-classify`) proposes roles/names once the meeting path is cho
 
 ## Runtime dependency
 
-`vd-audio` requires `vd-srv` running. It never starts or stops it — that is `vdctl`'s job per the Golden Rule (`vdctl/README.md`: *"Everything that modifies the platform goes through vdctl."*). If the Runtime endpoint is unreachable, `vd-audio` fails fast with an actionable message (`Start it: vdctl up`) instead of silently spawning a daemon.
+`vd-audio` requires `vd-srv` running. It never starts or stops it — that is `vdctl`'s job per the Golden Rule (`vdctl/README.md`: *"Everything that modifies the platform goes through vdctl."*). If the Runtime endpoint is unreachable, `vd-audio` exits 4 with the underlying error and does not start a daemon. Start the Runtime with `vdctl ensure` or `vdctl up`.
 
 In exchange for that dependency, every `vd-audio` run gets what a local `vd-pipeline`/`vd-meeting` run does not: a `vdctl status` entry, the ADR 0017 content-addressed cache (`$VD_HOME/cache/{key}/`, same resume semantics), `job.events` history, and visibility from any other Runtime client (Desktop, MCP) watching the same Job.
 
@@ -90,7 +90,8 @@ In exchange for that dependency, every `vd-audio` run gets what a local `vd-pipe
 
 `vd-audio` never:
 
-- runs an `Executor` in-process, or links `vd-pipeline`/`vd-meeting` as libraries
+- runs an `Executor` in-process, or links `vd-meeting` as a library
+- links `vd-pipeline` for anything except `vd_pipeline::interactive::run` (the terminal menu)
 - starts, stops, or otherwise manages the `vd-srv` process
 - decides meeting-vs-batch for an ambiguous multi-file input without asking
 - invents a fourth Job-building code path — it only ever calls `plan.audio` / `plan.meeting`, the same RPCs `vd-mcp` already calls

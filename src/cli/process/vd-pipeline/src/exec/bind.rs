@@ -15,7 +15,7 @@ pub struct InvokeRequest {
     /// Global content-addressed cache key for this Job (ADR 0017 Decision B) — content hash
     /// of `job.input.audio` for single-input Jobs, `job.id` (Runtime `JobRecord.id`, or the
     /// same-format id minted locally) for multi-input meeting Jobs. Same value for every step
-    /// of one Job. Step output inference resolves through `vd_artifact::job_cache_dir(cache_key)`.
+    /// of one Job. Step output files resolve through `vd_artifact::out_dir_for_input` unless `output` or `output_dir` is set. `cache_key` identifies the resume cache, not that folder.
     pub cache_key: String,
     pub working_dir: PathBuf,
     pub input: PathBuf,

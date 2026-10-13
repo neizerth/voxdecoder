@@ -480,7 +480,7 @@ pub struct ResolvedJob {
     /// (single-input Jobs — automatic dedup by file content), else a freshly minted id as a
     /// last resort (hand-authored Job document with neither). Threaded into every step's
     /// `InvokeRequest::cache_key`; step output inference resolves through
-    /// `vd_artifact::job_cache_dir(cache_key)` instead of the old flat `.voxdecoder/work/`.
+    /// `vd_artifact::out_dir_for_input` (ADR 0023). `cache_key` still identifies the resume cache.
     pub cache_key: String,
     /// Flattened capability leaves (declaration / DFS order).
     pub steps: Vec<ResolvedStep>,

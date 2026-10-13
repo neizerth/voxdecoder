@@ -93,7 +93,7 @@ Each audio source that needs text becomes a **transcript branch** (not a “clea
 ```text
 transcribe → fix-casing → fix-asr → fix-disfluency → fix-terms → fix-layout
 # later: translate · summarize · llm-review · …
-# after meeting-merge (when diarized): fix-overlap
+# after meeting-merge, when there are at least two text branches: fix-overlap
 ```
 
 Branches are sibling subgraphs. The Executor runs them in parallel when independent.
@@ -173,7 +173,7 @@ inputs:
 ```
 
 ```yaml
-# Primary multi-track case: room = timeline only
+# Primary multi-track case: room = transcript + timeline
 inputs:
   - role: room
     path: meeting.wav
@@ -264,7 +264,7 @@ meeting:
       max: 4
 ```
 
-`id` may be omitted — planner generates one. Per-person hints use typed `constraints:` (`gender`, later `age`, `language`, …) — not a free-form map.
+`id` may be omitted — planner generates one. Per-person hints use typed `constraints:` (`gender`, `age.max` for a child hint, later `language`) — not a free-form map.
 
 ### Participant constraints
 
@@ -346,8 +346,7 @@ submit Job
 ```text
 alice.wav  ──► [transcript branch] ──► alice.text ──┐
 bob.wav    ──► [transcript branch] ──► bob.text   ──┼──► meeting-merge ──► Meeting Artifact
-meeting.wav ─► diarize ──────────────► timeline ────┘
-                 (purpose: timeline only — no room.transcript)
+meeting.wav ─► transcript branch + diarize ─► room.text + timeline ──┘
 ```
 
 If only tracks exist, or `diarization.enabled: false`, omit diarize.  

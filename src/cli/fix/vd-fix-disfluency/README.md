@@ -7,7 +7,7 @@ Shared crates: [`vd-artifact`](../../../crates/vd-artifact/), [`vd-output`](../.
 Rust gates: [RUST.md](RUST.md).
 ADR: [0012 — Local Cleanup: Disfluency and Overlap](../../../docs/adr/0012-local-cleanup-disfluency-and-overlap.md).
 
-**Status: implemented (deterministic rules, scaffold-quality).** Not yet wired into `vd-pipeline`'s default job — ADR 0012 defers that to the PR that ships it (see ADR's "vd-pipeline default job" section).
+**Status: implemented (deterministic rules, scaffold-quality).** Wired into `vd-pipeline`'s default job between `fix-asr` and `fix-terms`.
 
 ## Core rule
 
@@ -19,7 +19,7 @@ Never remove information.
 `vd-fix-disfluency` deterministically strips speech disfluencies from transcript text: filler syllables, repeated filler runs, empty hesitations, and (in riskier modes) false starts. Third step in the local cleanup pipeline order set by ADR 0012:
 
 ```text
-transcribe → fix-asr → fix-disfluency → fix-layout → fix-terms
+transcribe → fix-casing → fix-asr → fix-disfluency → fix-terms → fix-layout
 ```
 
 **Rewrites only disfluency noise.** The input artifact type and structure are preserved — same guarantee model as `vd-fix-asr` / `vd-fix-casing`: only `TextSpan::text` is ever touched.

@@ -2,7 +2,7 @@
 
 **MCP Gateway** for the VoxDecoder **Runtime API**. Forwards MCP tools → Runtime requests. Never plans or executes Jobs.
 
-**Status: planned.**
+**Status: implemented (v0).** The product README and ADR 0005 match this. The command and tool tables below are the shipped contract.
 
 Product: [README.md](README.md). Layout: [STRUCTURE.md](STRUCTURE.md). Rust gates: [RUST.md](RUST.md).  
 Runtime: [`vd-srv`](../vd-srv/) · Transport: [`TRANSPORT.md`](../vd-srv/TRANSPORT.md) · Platform: [`docs/runtime.md`](../../../../docs/runtime.md).  
