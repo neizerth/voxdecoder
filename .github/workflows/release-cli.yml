@@ -1,0 +1,195 @@
+# Native CLI Release assets for Termux, Linux, macOS, and Windows.
+# Manual deploy only: Actions → release-cli → Run workflow.
+# Publishes lite archives, checksums.txt, install.sh, and install.ps1.
+# GigaAM weights stay on the gigaam-weights tag.
+
+name: release-cli
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag, for example v0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Build and pack Android archive
+        run: |
+          ndk="$(ls -d /usr/local/lib/android/sdk/ndk/27.* | sort -V | tail -n 1)"
+          export ANDROID_NDK_HOME="$ndk"
+          chmod +x scripts/pack-android.sh scripts/catalog.sh
+          ./scripts/pack-android.sh
+          test -f dist/voxdecoder-android-aarch64.tar.gz
+          tar -tzf dist/voxdecoder-android-aarch64.tar.gz | grep -q vd-gigaam
+          tar -tzf dist/voxdecoder-android-aarch64.tar.gz | grep -q vd-srv
+          tar -tzf dist/voxdecoder-android-aarch64.tar.gz | grep -q vd-audio
+          if tar -tzf dist/voxdecoder-android-aarch64.tar.gz | grep -q '\.safetensors$'; then
+            echo "archive contains model weights" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/voxdecoder-android-aarch64.tar.gz
+
+  linux-cpu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Pack Linux CPU archive
+        run: |
+          chmod +x scripts/pack-cli.sh scripts/build.sh scripts/catalog.sh
+          ./scripts/pack-cli.sh linux-x86_64
+          tar -tzf dist/voxdecoder-linux-x86_64.tar.gz | grep -q vd-gigaam
+          if tar -tzf dist/voxdecoder-linux-x86_64.tar.gz | grep -q '\.safetensors$'; then
+            echo "archive contains model weights" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-cpu
+          path: dist/voxdecoder-linux-x86_64.tar.gz
+
+  linux-cuda:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install CUDA toolkit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nvidia-cuda-toolkit
+          nvcc --version
+      - name: Pack Linux CUDA archive
+        env:
+          CUDA_COMPUTE_CAP: "80"
+        run: |
+          chmod +x scripts/pack-cli.sh scripts/build.sh scripts/catalog.sh
+          ./scripts/pack-cli.sh linux-x86_64-cuda
+          tar -tzf dist/voxdecoder-linux-x86_64-cuda.tar.gz | grep -q vd-gigaam
+          if tar -tzf dist/voxdecoder-linux-x86_64-cuda.tar.gz | grep -q '\.safetensors$'; then
+            echo "archive contains model weights" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-cuda
+          path: dist/voxdecoder-linux-x86_64-cuda.tar.gz
+
+  macos-aarch64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Pack macOS Apple Silicon archive
+        run: |
+          chmod +x scripts/pack-cli.sh scripts/build.sh scripts/catalog.sh
+          ./scripts/pack-cli.sh macos-aarch64
+          tar -tzf dist/voxdecoder-macos-aarch64.tar.gz | grep -q vd-gigaam
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-aarch64
+          path: dist/voxdecoder-macos-aarch64.tar.gz
+
+  macos-x86_64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - name: Pack macOS Intel archive
+        run: |
+          chmod +x scripts/pack-cli.sh scripts/build.sh scripts/catalog.sh
+          ./scripts/pack-cli.sh macos-x86_64
+          tar -tzf dist/voxdecoder-macos-x86_64.tar.gz | grep -q vd-gigaam
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x86_64
+          path: dist/voxdecoder-macos-x86_64.tar.gz
+
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Pack Windows archive
+        shell: bash
+        run: |
+          chmod +x scripts/pack-cli.sh scripts/build.sh
+          ./scripts/pack-cli.sh windows-x64
+          unzip -Z1 dist/voxdecoder-windows-x64.zip | grep -q vd-gigaam
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/voxdecoder-windows-x64.zip
+
+  publish:
+    needs:
+      - android
+      - linux-cpu
+      - linux-cuda
+      - macos-aarch64
+      - macos-x86_64
+      - windows-x64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate release version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "version must look like v0.1.0, got: $VERSION" >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-in
+      - name: Collect archives and checksums
+        run: |
+          mkdir -p dist
+          find dist-in -type f -exec cp {} dist/ \;
+          cp scripts/install.sh dist/install.sh
+          cp scripts/install.ps1 dist/install.ps1
+          (
+            cd dist
+            sha256sum voxdecoder-android-aarch64.tar.gz \
+              voxdecoder-linux-x86_64.tar.gz \
+              voxdecoder-linux-x86_64-cuda.tar.gz \
+              voxdecoder-macos-aarch64.tar.gz \
+              voxdecoder-macos-x86_64.tar.gz \
+              voxdecoder-windows-x64.zip > checksums.txt
+          )
+          test ! -e dist/install-termux.sh
+          test -f dist/checksums.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          name: ${{ inputs.version }}
+          target_commitish: ${{ github.sha }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/voxdecoder-android-aarch64.tar.gz
+            dist/voxdecoder-linux-x86_64.tar.gz
+            dist/voxdecoder-linux-x86_64-cuda.tar.gz
+            dist/voxdecoder-macos-aarch64.tar.gz
+            dist/voxdecoder-macos-x86_64.tar.gz
+            dist/voxdecoder-windows-x64.zip
+            dist/checksums.txt
+            dist/install.sh
+            dist/install.ps1
