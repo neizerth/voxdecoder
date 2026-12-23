@@ -48,14 +48,15 @@ pub fn link_binary(source: &Path, binary_name: &str) -> Result<LinkResult, Error
     if !source.is_file() {
         return Err(Error::Message(format!(
             "{} binary not found at {}",
-            binary_name, source.display()
+            binary_name,
+            source.display()
         )));
     }
     let source = fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
     let bin_dir = user_bin_dir();
     fs::create_dir_all(&bin_dir).map_err(|e| Error::Message(e.to_string()))?;
     let dest_name = if cfg!(windows) {
-        format!("{}.exe", binary_name)
+        format!("{binary_name}.exe")
     } else {
         binary_name.to_string()
     };
@@ -107,13 +108,12 @@ pub fn unlink_stale_binaries(keep: &[&str]) -> Result<Vec<PathBuf>, Error> {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let base = name.strip_suffix(".exe").unwrap_or(name.as_ref());
-        if !is_vd_path_name(base) || keep.iter().any(|k| *k == base) {
+        if !is_vd_path_name(base) || keep.contains(&base) {
             continue;
         }
         let path = entry.path();
-        fs::remove_file(&path).map_err(|e| {
-            Error::Message(format!("failed to remove {}: {e}", path.display()))
-        })?;
+        fs::remove_file(&path)
+            .map_err(|e| Error::Message(format!("failed to remove {}: {e}", path.display())))?;
         removed.push(path);
     }
     Ok(removed)
@@ -132,12 +132,12 @@ pub fn resolve_binary_source(
 ) -> PathBuf {
     if let Some(ws) = workspace {
         let order = match prefer {
-            Some("release") | Some("prod") => ["release", "debug"],
+            Some("release" | "prod") => ["release", "debug"],
             _ => ["debug", "release"],
         };
         for profile in order {
             let exe_name = if cfg!(windows) {
-                format!("{}.exe", binary_name)
+                format!("{binary_name}.exe")
             } else {
                 binary_name.to_string()
             };
@@ -194,16 +194,16 @@ mod tests {
     fn resolve_binary_source_finds_debug_by_default() {
         let ws = Path::new(".");
         let result = resolve_binary_source("vdctl", Some(ws), None);
-        let _s = result.to_string_lossy();
-        assert!(!_s.is_empty());
+        let path = result.to_string_lossy();
+        assert!(!path.is_empty());
     }
 
     #[test]
     fn resolve_binary_source_prefers_release() {
         let ws = Path::new(".");
         let result = resolve_binary_source("vd-audio", Some(ws), Some("release"));
-        let _s = result.to_string_lossy();
-        assert!(!_s.is_empty());
+        let path = result.to_string_lossy();
+        assert!(!path.is_empty());
     }
 
     #[test]

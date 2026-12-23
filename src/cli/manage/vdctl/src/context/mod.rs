@@ -1,6 +1,7 @@
-//! `vdctl context add|remove|list|show` — thin CLI shell over `vd-context`
-//! (ADR 0021). All storage/manifest/ingestion logic lives in that crate;
-//! this module only does argument-to-call plumbing and human/JSON rendering.
+//! `vdctl context` CLI over `vd-context` (ADR 0021).
+//!
+//! Storage, manifest, and ingestion live in that crate. This module only
+//! does argument-to-call plumbing and human/JSON rendering.
 
 use std::path::{Path, PathBuf};
 
@@ -16,9 +17,9 @@ fn voxdecoder_dir() -> Result<PathBuf, Error> {
 
 fn map_err(e: vd_context::ContextError) -> Error {
     match e {
-        vd_context::ContextError::NotFound(_) => Error::Usage(e.to_string()),
-        vd_context::ContextError::EmptyName => Error::Usage(e.to_string()),
-        vd_context::ContextError::MissingFile(_) => Error::Usage(e.to_string()),
+        vd_context::ContextError::NotFound(_)
+        | vd_context::ContextError::EmptyName
+        | vd_context::ContextError::MissingFile(_) => Error::Usage(e.to_string()),
         other => Error::Message(other.to_string()),
     }
 }
@@ -38,7 +39,9 @@ fn summary_json(s: &vd_context::ContextSummary) -> serde_json::Value {
 
 pub fn add(name: &str, files: &[PathBuf], json_out: bool) -> Result<(), Error> {
     if files.is_empty() {
-        return Err(Error::Usage("context add requires at least one file".into()));
+        return Err(Error::Usage(
+            "context add requires at least one file".into(),
+        ));
     }
     for f in files {
         if !Path::new(f).is_file() {
@@ -75,16 +78,11 @@ pub fn remove(name: &str, yes: bool, json_out: bool) -> Result<(), Error> {
         let mut stdin_lock = stdin.lock();
         let mut stdout = std::io::stdout();
         let options = ["Cancel (keep it)", "Delete this context"];
-        let prompt = format!(
-            "Delete context '{name}' and everything in it — this cannot be undone."
-        );
+        let prompt =
+            format!("Delete context '{name}' and everything in it — this cannot be undone.");
         match vd_cli::choose(&prompt, &options, Some(0), &mut stdin_lock, &mut stdout) {
             Ok(1) => {}
-            Ok(_) => {
-                println!("aborted");
-                return Ok(());
-            }
-            Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => {
+            Ok(_) | Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => {
                 println!("aborted");
                 return Ok(());
             }
@@ -140,7 +138,10 @@ pub fn show(name: &str, json_out: bool) -> Result<(), Error> {
         if !detail.summary.manifest.description.is_empty() {
             println!("  {}", detail.summary.manifest.description);
         }
-        println!("  terms.yml: {}", if detail.has_terms { "yes" } else { "no" });
+        println!(
+            "  terms.yml: {}",
+            if detail.has_terms { "yes" } else { "no" }
+        );
         println!("  dictionaries: {}", detail.dictionary_files.len());
         println!("  materials: {}", detail.material_files.len());
         println!("  raw sources: {}", detail.raw_files.len());

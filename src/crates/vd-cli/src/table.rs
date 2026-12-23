@@ -1,6 +1,7 @@
 //! Fixed-width, aligned table rendering — e.g. a job queue with ID / status / age columns.
 
 /// Render `headers` + `rows` as an aligned, `|`-delimited table with a `-` separator row.
+///
 /// Column widths are the max of the header and every cell in that column; shorter cells are
 /// right-padded with spaces. Rows shorter than `headers` get blank cells for the missing
 /// columns rather than panicking or misaligning the rest of the table.
@@ -18,7 +19,10 @@ pub fn render_table(headers: &[&str], rows: &[Vec<String>]) -> String {
     }
 
     let mut lines = Vec::with_capacity(rows.len() + 2);
-    lines.push(render_row(headers.iter().map(|h| h.to_string()), &widths));
+    lines.push(render_row(
+        headers.iter().map(std::string::ToString::to_string),
+        &widths,
+    ));
     lines.push(
         widths
             .iter()
@@ -36,7 +40,7 @@ pub fn render_table(headers: &[&str], rows: &[Vec<String>]) -> String {
 fn render_row(cells: impl Iterator<Item = String>, widths: &[usize]) -> String {
     cells
         .zip(widths.iter())
-        .map(|(cell, width)| format!("{:<width$}", cell, width = width))
+        .map(|(cell, width)| format!("{cell:<width$}"))
         .collect::<Vec<_>>()
         .join(" | ")
 }

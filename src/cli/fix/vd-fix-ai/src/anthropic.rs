@@ -1,5 +1,6 @@
-//! Anthropic Messages API client — optional Tier 2 backend
-//! (`--backend anthropic` / `claude`). Same credential surface as ADR 0022
+//! Anthropic Messages API client — optional Tier 2 backend.
+//!
+//! `--backend anthropic` / `claude`. Same credential surface as ADR 0022
 //! cloud postprocess (`providers.anthropic.credentials` /
 //! `VOXDECODER_ANTHROPIC_API_KEY`).
 //!
@@ -161,7 +162,9 @@ impl AnthropicClient {
         v.pointer("/content/0/text")
             .and_then(|c| c.as_str())
             .map(str::to_string)
-            .ok_or_else(|| AnthropicError::InvalidResponse(format!("unexpected response shape: {v}")))
+            .ok_or_else(|| {
+                AnthropicError::InvalidResponse(format!("unexpected response shape: {v}"))
+            })
     }
 }
 

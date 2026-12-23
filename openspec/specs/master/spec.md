@@ -8,6 +8,39 @@ Root README still lists a three-step fix chain and marks `vd-mcp` as planned. Th
 
 ## Requirements
 
+### Requirement: Code quality gates
+
+Rust sources MUST pass `cargo fmt --check` and workspace Clippy with `all`, `pedantic`, and `nursery` denied. `unsafe` MUST be forbidden. Production code MUST NOT use `unwrap`, `expect`, `panic`, `todo`, `unimplemented`, or `dbg`.
+
+#### Scenario: Lint command
+
+- **WHEN** a contributor runs `npm run lint:rust`
+- **THEN** rustfmt, Clippy, and the 200-line ratchet all run
+- **AND** a failure in any of those gates fails the command
+
+### Requirement: Complexity thresholds
+
+Clippy MUST enforce cognitive complexity at most 15, function length at most 80 lines, at most 7 arguments, and type complexity at most 200.
+
+#### Scenario: Function over complexity cap
+
+- **WHEN** a function exceeds a configured Clippy complexity threshold
+- **THEN** Clippy fails the lint gate
+
+### Requirement: File length ratchet
+
+New Rust files MUST be at most 200 lines. Existing files over 200 lines MUST NOT grow. A shrink MUST update `scripts/lint-metrics-baseline.txt`.
+
+#### Scenario: New oversized file
+
+- **WHEN** a new Rust file exceeds 200 lines
+- **THEN** the metrics gate fails
+
+#### Scenario: Oversized file grows
+
+- **WHEN** a baseline file over 200 lines grows past its recorded count
+- **THEN** the metrics gate fails
+
 ### Requirement: Product scope
 
 VoxDecoder MUST provide local speech-to-text, transcript cleanup, and derived artifacts.

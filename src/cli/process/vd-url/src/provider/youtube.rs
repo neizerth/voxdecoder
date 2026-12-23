@@ -94,10 +94,7 @@ fn subtitles_available(info: &Value) -> bool {
 fn write_youtube_metadata(dir: &Path, url: &str, info: &Value) -> Result<PathBuf, ImportError> {
     let chapters = info.get("chapters").cloned().unwrap_or(json!([]));
     let subs = info.get("subtitles").cloned().unwrap_or(json!({}));
-    let auto = info
-        .get("automatic_captions")
-        .cloned()
-        .unwrap_or(json!({}));
+    let auto = info.get("automatic_captions").cloned().unwrap_or(json!({}));
     let meta = json!({
         "import": { "provider": "youtube" },
         "url": url,
@@ -172,7 +169,13 @@ fn download_subtitles(
 }
 
 fn find_audio_file(dir: &Path) -> Result<PathBuf, ImportError> {
-    for name in ["audio.m4a", "audio.webm", "audio.opus", "audio.mp3", "audio.wav"] {
+    for name in [
+        "audio.m4a",
+        "audio.webm",
+        "audio.opus",
+        "audio.mp3",
+        "audio.wav",
+    ] {
         let p = dir.join(name);
         if p.is_file() {
             return Ok(p);
@@ -188,7 +191,10 @@ fn find_audio_file(dir: &Path) -> Result<PathBuf, ImportError> {
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            if matches!(ext.as_str(), "m4a" | "webm" | "opus" | "mp3" | "wav" | "ogg") {
+            if matches!(
+                ext.as_str(),
+                "m4a" | "webm" | "opus" | "mp3" | "wav" | "ogg"
+            ) {
                 best = Some(p);
             }
         }

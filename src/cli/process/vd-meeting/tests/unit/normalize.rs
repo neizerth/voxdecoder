@@ -109,11 +109,7 @@ fn cyrillic_filename_keeps_cyrillic_branch_and_label() {
 fn latin_participant_id_still_uses_cyrillic_filename_display() {
     let job = plan_job(
         &req(
-            vec![src(
-                InputRole::Participant,
-                "Игорь.wav",
-                Some("igor"),
-            )],
+            vec![src(InputRole::Participant, "Игорь.wav", Some("igor"))],
             DiarizationEnabled::False,
         ),
         &BuildOptions::default(),

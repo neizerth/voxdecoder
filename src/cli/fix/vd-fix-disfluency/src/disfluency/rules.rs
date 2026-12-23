@@ -60,7 +60,14 @@ const BACKCHANNELS_EN: &[&str] = &["uhhuh", "mhm", "mmhmm"];
 /// Short invitation / encouragement echoes. Adjacent repeats collapse to one
 /// (`Ну давай. Давай, давай.` → `Ну давай.`). Not general word-dedup.
 const ECHO_RU: &[&str] = &[
-    "давай", "ладно", "хорошо", "погоди", "смотри", "слушай", "кидай", "валяй",
+    "давай",
+    "ладно",
+    "хорошо",
+    "погоди",
+    "смотри",
+    "слушай",
+    "кидай",
+    "валяй",
 ];
 const ECHO_EN: &[&str] = &["okay", "ok", "right", "sure", "go", "come"];
 
@@ -638,9 +645,7 @@ fn apply_glued_onset_pass(text: &str) -> String {
     tokenize(text)
         .into_iter()
         .map(|c| match c {
-            Chunk::Word(w) => {
-                vd_text::disfluency::patterns::collapse_glued_onset(&w).unwrap_or(w)
-            }
+            Chunk::Word(w) => vd_text::disfluency::patterns::collapse_glued_onset(&w).unwrap_or(w),
             Chunk::Sep(s) => s,
         })
         .collect()

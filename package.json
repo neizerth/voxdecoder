@@ -43,7 +43,7 @@
     "install:vd-srv": "cargo install --path src/cli/manage/vd-srv --locked --force",
     "install:vd-mcp": "cargo install --path src/cli/manage/vd-mcp --locked --force",
     "install:vdctl": "cargo install --path src/cli/manage/vdctl --locked --force",
-    "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings"
+    "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && ./scripts/lint-metrics.sh"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.8.1",

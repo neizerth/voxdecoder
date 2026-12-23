@@ -1,5 +1,6 @@
 //! Engine integration (in-process, no socket).
 
+#![cfg(test)]
 #![allow(clippy::default_trait_access, clippy::field_reassign_with_default)]
 
 mod grpc_observe;
@@ -29,25 +30,23 @@ fn sample_job(dir: &std::path::Path) -> Job {
         continue_on_error: false,
         max_parallel: Some(1),
         resources: Default::default(),
-        steps: vec![
-            {
-                let mut s = Step::new(Capability::FixCasing);
-                s.input = Some(sample.display().to_string());
-                s.options.insert(
-                    "overwrite".into(),
-                    vd_pipeline::ArgValue::Bool(true),
-                );
-                s.into()
-            },
-        ],
+        steps: vec![{
+            let mut s = Step::new(Capability::FixCasing);
+            s.input = Some(sample.display().to_string());
+            s.options
+                .insert("overwrite".into(), vd_pipeline::ArgValue::Bool(true));
+            s.into()
+        }],
     }
 }
 
 #[test]
 fn submit_runs_to_completion_or_fail() {
     let dir = TempDir::new().unwrap();
-    let mut cfg = ServerConfig::default();
-    cfg.workers = 1;
+    let cfg = ServerConfig {
+        workers: 1,
+        ..ServerConfig::default()
+    };
     let engine = Engine::start(dir.path().to_path_buf(), cfg).unwrap();
     let rec = engine
         .submit(

@@ -3,9 +3,7 @@
 use std::path::PathBuf;
 
 use tempfile::TempDir;
-use vd_diarize::{
-    AudioRef, BackendInfo, Segment, SpeakerId, SpeakerTimeline,
-};
+use vd_diarize::{AudioRef, BackendInfo, Segment, SpeakerId, SpeakerTimeline};
 
 #[test]
 fn roundtrip_json() {

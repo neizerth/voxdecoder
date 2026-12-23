@@ -17,7 +17,7 @@ fn converts_docx_when_no_text_sources() {
 
     let result = run(&ConvertRequest {
         inputs: vec![docx],
-        output_dir: out.clone(),
+        output_dir: out,
         ocr: OcrMode::Off,
         force: true,
     })

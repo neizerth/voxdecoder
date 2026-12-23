@@ -48,9 +48,10 @@ pub struct Cli {
     /// When omitted, uses `providers.ollama.url` or `ollama.host` from config.
     #[arg(long = "host")]
     pub host: Option<String>,
-    /// Working directory for local `voxdecoder.config.json` (cloud credential
-    /// + fix-ai.backend resolution — ADR 0022's config layering). Defaults
-    /// to the input's parent.
+    /// Working directory for local `voxdecoder.config.json`.
+    ///
+    /// Cloud credential + fix-ai.backend resolution — ADR 0022's config
+    /// layering. Defaults to the input's parent.
     #[arg(short = 'w', long = "working-dir")]
     pub working_dir: Option<PathBuf>,
     /// Project materials dir (`vd-assets` bundle: `terms.yml` + `md/` — ADR

@@ -287,7 +287,7 @@ fn meeting_plan_url_resolves_without_import_url_step() {
     let work = dir.path().join("work");
     fs::create_dir_all(&work).unwrap();
     let request = MeetingPlanRequest {
-        working_dir: Some(work.clone()),
+        working_dir: Some(work),
         inputs: vec![MeetingInput {
             role: InputRole::Room,
             path: None,
@@ -319,7 +319,10 @@ fn meeting_plan_url_resolves_without_import_url_step() {
         .leaf_steps()
         .iter()
         .any(|s| s.r#use == Capability::ImportUrl));
-    assert!(job.leaf_steps().iter().any(|s| s.r#use == Capability::Transcribe));
+    assert!(job
+        .leaf_steps()
+        .iter()
+        .any(|s| s.r#use == Capability::Transcribe));
 }
 
 #[test]
@@ -334,7 +337,7 @@ fn meeting_plan_docs_adds_context_prepare() {
     fs::write(&wav, b"fake").unwrap();
 
     let request = MeetingPlanRequest {
-        working_dir: Some(work.clone()),
+        working_dir: Some(work),
         inputs: vec![MeetingInput {
             role: InputRole::Room,
             path: Some(wav),
@@ -401,7 +404,7 @@ fn audio_plan_with_named_context_uses_context_dir_as_docs() {
             cloud_postprocess: false,
             no_raw: false,
             output_dir: None,
-            working_dir: Some(work.clone()),
+            working_dir: Some(work),
             continue_on_error: false,
             overwrite: false,
         },
@@ -493,7 +496,7 @@ fn meeting_plan_with_named_context_adds_role_context_input() {
     fs::write(&wav, b"fake").unwrap();
 
     let request = MeetingPlanRequest {
-        working_dir: Some(work.clone()),
+        working_dir: Some(work),
         inputs: vec![MeetingInput {
             role: InputRole::Room,
             path: Some(wav),

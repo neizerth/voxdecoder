@@ -33,7 +33,7 @@ fn default_fixed_next_to_input() {
     let input = dir.path().join("meeting.txt");
     fs::write(&input, "x").unwrap();
     let name = fixed_file_name(&input, "txt");
-    let paths = resolve_output_path(req(input.clone(), None, None, false, false, name)).unwrap();
+    let paths = resolve_output_path(req(input, None, None, false, false, name)).unwrap();
     assert_eq!(paths.main, dir.path().join("meeting.fixed.txt"));
     assert!(!paths.in_place);
 }

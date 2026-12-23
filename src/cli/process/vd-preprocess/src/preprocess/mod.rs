@@ -2,6 +2,7 @@
 
 mod chain;
 mod executor;
+mod ffmpeg_args;
 mod filter;
 mod provider;
 mod result;
@@ -12,7 +13,7 @@ pub use executor::{
     PreprocessRequest,
 };
 pub use filter::{catalog_lines, parse_filter_flag, FilterGroup, FilterSpec, RawFilter};
-pub use provider::{ffmpeg_argv_for_plan, MediaProviderSpec};
+pub use provider::{ffmpeg_argv_for_plan, provider_available_for_plan, MediaProviderSpec};
 pub use result::{PreparedMedia, PreprocessResult};
 
 #[derive(Debug, thiserror::Error)]

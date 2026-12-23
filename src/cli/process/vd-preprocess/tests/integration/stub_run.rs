@@ -3,9 +3,7 @@
 use std::fs;
 
 use tempfile::TempDir;
-use vd_preprocess::{
-    execute, plan, request_from_raw, FilterSpec, PreprocessRequest, RawFilter,
-};
+use vd_preprocess::{execute, plan, request_from_raw, FilterSpec, PreprocessRequest, RawFilter};
 
 #[test]
 fn stub_chain_copies() {
@@ -42,19 +40,15 @@ filters:
         },
     ];
     let out = dir.path().join("out.wav");
-    let req = request_from_raw(
-        input.clone(),
-        raw,
-        "stub",
-        Some(out.clone()),
-        None,
-        true,
-    )
-    .unwrap();
+    let req = request_from_raw(input.clone(), raw, "stub", Some(out.clone()), None, true).unwrap();
     let planned = plan(&req).unwrap();
     assert_eq!(planned.steps.len(), 2);
     assert_eq!(planned.steps[0].operation, "normalize");
-    let tmp = planned.steps[0].output.file_name().unwrap().to_string_lossy();
+    let tmp = planned.steps[0]
+        .output
+        .file_name()
+        .unwrap()
+        .to_string_lossy();
     assert!(
         tmp.starts_with(".vd-preprocess-") && tmp.contains("-0-normalize.tmp"),
         "expected unique tagged temp, got {tmp}"

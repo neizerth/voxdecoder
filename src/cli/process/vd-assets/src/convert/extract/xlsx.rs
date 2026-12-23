@@ -7,7 +7,7 @@ use calamine::{open_workbook_auto, Data, Reader};
 pub fn extract(path: &Path) -> Result<String, String> {
     let mut workbook = open_workbook_auto(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut out = String::new();
-    let sheets = workbook.sheet_names().clone();
+    let sheets = workbook.sheet_names();
     for name in sheets {
         if let Ok(range) = workbook.worksheet_range(&name) {
             if !out.is_empty() {

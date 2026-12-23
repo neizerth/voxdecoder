@@ -29,7 +29,7 @@ impl ObservingBinder {
 
 impl Binder for ObservingBinder {
     fn invoke(&self, req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
-        let _n = self.seq.fetch_add(1, Ordering::SeqCst);
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst);
         let cap = req.capability.as_str();
         let node_id = self
             .engine
@@ -37,7 +37,7 @@ impl Binder for ObservingBinder {
             .unwrap_or_else(|| {
                 req.step_id
                     .clone()
-                    .unwrap_or_else(|| format!("{cap}-{}", _n))
+                    .unwrap_or_else(|| format!("{cap}-{seq}"))
             });
 
         let mut fields = BTreeMap::new();
@@ -65,64 +65,82 @@ impl Binder for ObservingBinder {
 
         match self.inner.invoke(req) {
             Ok(result) => {
-                let mut art_fields = BTreeMap::new();
-                art_fields.insert(
-                    "path".into(),
-                    serde_json::Value::String(result.primary_output.display().to_string()),
-                );
-                art_fields.insert(
-                    "capability".into(),
-                    serde_json::Value::String(cap.to_string()),
-                );
-                let _ = self.engine.append_event(
-                    &self.job_id,
-                    EventRecord {
-                        ts: now_rfc3339(),
-                        kind: "ArtifactProduced".into(),
-                        node_id: Some(node_id.clone()),
-                        message: Some(result.primary_output.display().to_string()),
-                        fields: art_fields,
-                    },
-                );
-                let _ = self.engine.mark_node_finished(
-                    &self.job_id,
-                    &node_id,
-                    NodeStatus::Completed,
-                    None,
-                );
-                let _ = self.engine.append_event(
-                    &self.job_id,
-                    EventRecord {
-                        ts: now_rfc3339(),
-                        kind: "NodeCompleted".into(),
-                        node_id: Some(node_id),
-                        message: None,
-                        fields,
-                    },
-                );
+                self.record_success(cap, &node_id, &result, fields);
                 Ok(result)
             }
             Err(e) => {
-                let msg = e.to_string();
-                let _ = self.engine.mark_node_finished(
-                    &self.job_id,
-                    &node_id,
-                    NodeStatus::Failed,
-                    Some(msg.clone()),
-                );
-                let _ = self.engine.append_event(
-                    &self.job_id,
-                    EventRecord {
-                        ts: now_rfc3339(),
-                        kind: "NodeFailed".into(),
-                        node_id: Some(node_id),
-                        message: Some(msg),
-                        fields,
-                    },
-                );
+                self.record_failure(&node_id, &e, fields);
                 Err(e)
             }
         }
+    }
+}
+
+impl ObservingBinder {
+    fn record_success(
+        &self,
+        cap: &str,
+        node_id: &str,
+        result: &InvokeResult,
+        fields: BTreeMap<String, serde_json::Value>,
+    ) {
+        let mut art_fields = BTreeMap::new();
+        art_fields.insert(
+            "path".into(),
+            serde_json::Value::String(result.primary_output.display().to_string()),
+        );
+        art_fields.insert(
+            "capability".into(),
+            serde_json::Value::String(cap.to_string()),
+        );
+        let _ = self.engine.append_event(
+            &self.job_id,
+            EventRecord {
+                ts: now_rfc3339(),
+                kind: "ArtifactProduced".into(),
+                node_id: Some(node_id.to_string()),
+                message: Some(result.primary_output.display().to_string()),
+                fields: art_fields,
+            },
+        );
+        let _ = self
+            .engine
+            .mark_node_finished(&self.job_id, node_id, NodeStatus::Completed, None);
+        let _ = self.engine.append_event(
+            &self.job_id,
+            EventRecord {
+                ts: now_rfc3339(),
+                kind: "NodeCompleted".into(),
+                node_id: Some(node_id.to_string()),
+                message: None,
+                fields,
+            },
+        );
+    }
+
+    fn record_failure(
+        &self,
+        node_id: &str,
+        err: &ExecError,
+        fields: BTreeMap<String, serde_json::Value>,
+    ) {
+        let msg = err.to_string();
+        let _ = self.engine.mark_node_finished(
+            &self.job_id,
+            node_id,
+            NodeStatus::Failed,
+            Some(msg.clone()),
+        );
+        let _ = self.engine.append_event(
+            &self.job_id,
+            EventRecord {
+                ts: now_rfc3339(),
+                kind: "NodeFailed".into(),
+                node_id: Some(node_id.to_string()),
+                message: Some(msg),
+                fields,
+            },
+        );
     }
 }
 

@@ -1,8 +1,9 @@
 //! CLI for `vd-srv`.
 
+mod parse;
 mod serve;
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read};
@@ -134,7 +135,7 @@ struct Root {
 }
 
 #[derive(Debug, Subcommand)]
-enum RootCommand {
+pub(super) enum RootCommand {
     /// Start the local server
     Serve {
         #[arg(long = "data-dir")]
@@ -210,12 +211,12 @@ enum RootCommand {
 }
 
 #[derive(Debug, Subcommand)]
-enum JobAction {
+pub(super) enum JobAction {
     Info { id: String },
 }
 
 #[derive(Debug, Subcommand)]
-enum ConfigCli {
+pub(super) enum ConfigCli {
     List,
     Get { key: String },
     Set { key: String, value: String },
@@ -241,77 +242,7 @@ where
             CliError::usage(msg)
         }
     })?;
-    Ok(match root.command {
-        RootCommand::Serve {
-            data_dir,
-            socket,
-            tcp,
-            http,
-            grpc,
-            transport,
-            workers,
-            foreground,
-        } => {
-            let transport = transport
-                .as_deref()
-                .map(|s| {
-                    api::TransportKind::parse(s)
-                        .ok_or_else(|| CliError::usage(format!("unknown transport: {s}")))
-                })
-                .transpose()?;
-            Command::Serve(ServeArgs {
-                data_dir,
-                socket,
-                tcp,
-                http,
-                grpc,
-                transport,
-                workers,
-                foreground,
-            })
-        }
-        RootCommand::Stop => Command::Stop,
-        RootCommand::Ping => Command::Ping,
-        RootCommand::Health => Command::Health,
-        RootCommand::Submit {
-            job,
-            priority,
-            restart,
-            wait,
-            json,
-        } => {
-            let stdin = job
-                .as_ref()
-                .is_some_and(|p| p.as_os_str() == OsStr::new("-"));
-            Command::Submit(SubmitArgs {
-                job: if stdin { None } else { job },
-                stdin,
-                priority,
-                restart,
-                wait,
-                json,
-            })
-        }
-        RootCommand::Queue => Command::Queue,
-        RootCommand::Jobs => Command::Jobs,
-        RootCommand::Job {
-            action: JobAction::Info { id },
-        } => Command::JobInfo { id },
-        RootCommand::Watch { id } => Command::Watch { id },
-        RootCommand::Events { id, follow } => Command::Events { id, follow },
-        RootCommand::Logs { id, follow, stderr } => Command::Logs { id, follow, stderr },
-        RootCommand::Artifacts { id } => Command::Artifacts { id },
-        RootCommand::Cancel { id } => Command::Cancel { id },
-        RootCommand::Top => Command::Top,
-        RootCommand::Config { action } => Command::Config(ConfigArgs {
-            action: match action {
-                ConfigCli::List => ConfigAction::List,
-                ConfigCli::Get { key } => ConfigAction::Get { key },
-                ConfigCli::Set { key, value } => ConfigAction::Set { key, value },
-                ConfigCli::Path => ConfigAction::Path,
-            },
-        }),
-    })
+    parse::command_from_root(root.command)
 }
 
 pub fn dispatch(cmd: Command) -> Result<(), CliError> {
@@ -544,98 +475,93 @@ fn config_cmd(args: ConfigArgs) -> Result<(), CliError> {
             );
             Ok(())
         }
-        ConfigAction::Get { key } => {
-            let cfg = config::load(&path).map_err(CliError::usage)?;
-            let v = match key.as_str() {
-                "workers" => cfg.raw.workers.to_string(),
-                "log_level" => cfg.raw.log_level.clone(),
-                "history" => cfg.raw.history.to_string(),
-                "data_dir" => cfg
-                    .raw
-                    .data_dir
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default(),
-                "socket" => cfg
-                    .raw
-                    .socket
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default(),
-                "tcp" => cfg.raw.tcp.clone().unwrap_or_default(),
-                "http" => {
-                    if cfg.raw.http.enabled {
-                        cfg.raw.http.bind.clone()
-                    } else {
-                        String::new()
-                    }
-                }
-                "http.enabled" => cfg.raw.http.enabled.to_string(),
-                "http.bind" => cfg.raw.http.bind.clone(),
-                "grpc" => {
-                    if cfg.raw.grpc.enabled {
-                        cfg.raw.grpc.bind.clone()
-                    } else {
-                        String::new()
-                    }
-                }
-                "grpc.enabled" => cfg.raw.grpc.enabled.to_string(),
-                "grpc.bind" => cfg.raw.grpc.bind.clone(),
-                "transport" => format!("{:?}", cfg.raw.transport).to_ascii_lowercase(),
-                other => {
-                    return Err(CliError::usage(format!("unknown key: {other}")));
-                }
-            };
-            println!("{v}");
-            Ok(())
-        }
-        ConfigAction::Set { key, value } => {
-            let mut cfg = config::load(&path).map_err(CliError::usage)?;
-            match key.as_str() {
-                "workers" => {
-                    cfg.raw.workers = value
-                        .parse()
-                        .map_err(|_| CliError::usage("workers must be u32"))?;
-                }
-                "log_level" => cfg.raw.log_level = value,
-                "history" => {
-                    cfg.raw.history = value
-                        .parse()
-                        .map_err(|_| CliError::usage("history must be u32"))?;
-                }
-                "data_dir" => cfg.raw.data_dir = Some(PathBuf::from(value)),
-                "socket" => cfg.raw.socket = Some(PathBuf::from(value)),
-                "tcp" => cfg.raw.tcp = Some(value),
-                "http" => {
-                    cfg.raw.http.enabled = true;
-                    cfg.raw.http.bind = value;
-                }
-                "http.enabled" => {
-                    cfg.raw.http.enabled = matches!(
-                        value.to_ascii_lowercase().as_str(),
-                        "1" | "true" | "yes" | "on"
-                    );
-                }
-                "http.bind" => cfg.raw.http.bind = value,
-                "grpc" => {
-                    cfg.raw.grpc.enabled = true;
-                    cfg.raw.grpc.bind = value;
-                }
-                "grpc.enabled" => {
-                    cfg.raw.grpc.enabled = matches!(
-                        value.to_ascii_lowercase().as_str(),
-                        "1" | "true" | "yes" | "on"
-                    );
-                }
-                "grpc.bind" => cfg.raw.grpc.bind = value,
-                "transport" => {
-                    cfg.raw.transport = api::TransportKind::parse(&value)
-                        .ok_or_else(|| CliError::usage(format!("unknown transport: {value}")))?;
-                }
-                other => return Err(CliError::usage(format!("unknown key: {other}"))),
-            }
-            config::save(&path, &cfg.raw).map_err(|e| CliError::with_code(1, e))?;
-            Ok(())
-        }
+        ConfigAction::Get { key } => config_get(&path, &key),
+        ConfigAction::Set { key, value } => config_set(&path, &key, value),
     }
+}
+
+fn config_get(path: &std::path::Path, key: &str) -> Result<(), CliError> {
+    let cfg = config::load(path).map_err(CliError::usage)?;
+    let v = match key {
+        "workers" => cfg.raw.workers.to_string(),
+        "log_level" => cfg.raw.log_level.clone(),
+        "history" => cfg.raw.history.to_string(),
+        "data_dir" => cfg
+            .raw
+            .data_dir
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+        "socket" => cfg
+            .raw
+            .socket
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+        "tcp" => cfg.raw.tcp.clone().unwrap_or_default(),
+        "http" => enabled_bind(cfg.raw.http.enabled, &cfg.raw.http.bind),
+        "http.enabled" => cfg.raw.http.enabled.to_string(),
+        "http.bind" => cfg.raw.http.bind.clone(),
+        "grpc" => enabled_bind(cfg.raw.grpc.enabled, &cfg.raw.grpc.bind),
+        "grpc.enabled" => cfg.raw.grpc.enabled.to_string(),
+        "grpc.bind" => cfg.raw.grpc.bind.clone(),
+        "transport" => format!("{:?}", cfg.raw.transport).to_ascii_lowercase(),
+        other => return Err(CliError::usage(format!("unknown key: {other}"))),
+    };
+    println!("{v}");
+    Ok(())
+}
+
+fn enabled_bind(enabled: bool, bind: &str) -> String {
+    if enabled {
+        bind.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn parse_flag(value: &str) -> bool {
+    matches!(
+        value.to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+fn config_set(path: &std::path::Path, key: &str, value: String) -> Result<(), CliError> {
+    let mut cfg = config::load(path).map_err(CliError::usage)?;
+    match key {
+        "workers" => {
+            cfg.raw.workers = value
+                .parse()
+                .map_err(|_| CliError::usage("workers must be u32"))?;
+        }
+        "log_level" => cfg.raw.log_level = value,
+        "history" => {
+            cfg.raw.history = value
+                .parse()
+                .map_err(|_| CliError::usage("history must be u32"))?;
+        }
+        "data_dir" => cfg.raw.data_dir = Some(PathBuf::from(value)),
+        "socket" => cfg.raw.socket = Some(PathBuf::from(value)),
+        "tcp" => cfg.raw.tcp = Some(value),
+        "http" => {
+            cfg.raw.http.enabled = true;
+            cfg.raw.http.bind = value;
+        }
+        "http.enabled" => cfg.raw.http.enabled = parse_flag(&value),
+        "http.bind" => cfg.raw.http.bind = value,
+        "grpc" => {
+            cfg.raw.grpc.enabled = true;
+            cfg.raw.grpc.bind = value;
+        }
+        "grpc.enabled" => cfg.raw.grpc.enabled = parse_flag(&value),
+        "grpc.bind" => cfg.raw.grpc.bind = value,
+        "transport" => {
+            cfg.raw.transport = api::TransportKind::parse(&value)
+                .ok_or_else(|| CliError::usage(format!("unknown transport: {value}")))?;
+        }
+        other => return Err(CliError::usage(format!("unknown key: {other}"))),
+    }
+    config::save(path, &cfg.raw).map_err(|e| CliError::with_code(1, e))?;
+    Ok(())
 }

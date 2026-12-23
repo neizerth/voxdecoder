@@ -147,10 +147,7 @@ fn download_file(url: &str, dest: &Path) -> Result<(), ImportError> {
 fn extract_audio(input: &Path, output: &Path) -> Result<(), ImportError> {
     let ffmpeg = find_ffmpeg()?;
     let status = Command::new(ffmpeg)
-        .args([
-            "-y",
-            "-i",
-        ])
+        .args(["-y", "-i"])
         .arg(input)
         .args(["-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1"])
         .arg(output)
@@ -173,10 +170,7 @@ fn looks_like_video(filename: &str, mime: Option<&str>) -> bool {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(
-        ext.as_str(),
-        "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v"
-    )
+    matches!(ext.as_str(), "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v")
 }
 
 fn is_audio_ext(filename: &str) -> bool {

@@ -45,80 +45,34 @@ pub fn run(args: ServeArgs) -> Result<(), CliError> {
     let engine = Engine::start(data.clone(), cfg.raw.clone())
         .map_err(|e| CliError::with_code(1, e.to_string()))?;
 
-    let mut transports = TransportStatus::default();
-    match &primary {
-        api::Endpoint::Uds(p) => {
-            transports.uds = Some(TransportEndpoint::on(format!("unix://{}", p.display())));
-        }
-        api::Endpoint::Tcp(a) => {
-            transports.tcp = Some(TransportEndpoint::on(format!("tcp://{a}")));
-        }
-        api::Endpoint::Pipe(p) => {
-            transports.uds = Some(TransportEndpoint::on(format!("pipe://{p}")));
-        }
-    }
-    if let Some(ref sec) = secondary {
-        if let api::Endpoint::Tcp(a) = sec {
-            transports.tcp = Some(TransportEndpoint::on(format!("tcp://{a}")));
-        }
-    }
-    transports.http = Some(match &http_bind {
-        Some(b) => TransportEndpoint::on(format!("http://{b}")),
-        None => TransportEndpoint::off(),
-    });
-    transports.grpc = Some(match &grpc_bind {
-        Some(b) => TransportEndpoint::on(format!("grpc://{b}")),
-        None => TransportEndpoint::off(),
-    });
-    engine.set_transports(transports);
+    engine.set_transports(transport_status(
+        &primary,
+        secondary.as_ref(),
+        http_bind.as_deref(),
+        grpc_bind.as_deref(),
+    ));
 
     fs::write(paths::pid_path(&data), std::process::id().to_string())
         .map_err(|e| CliError::with_code(1, e.to_string()))?;
 
-    eprintln!(
-        "vd-srv listening on {} (data {}) workers={}",
-        primary.display(),
-        data.display(),
-        cfg.raw.workers
+    log_listen(
+        &primary,
+        &data,
+        cfg.raw.workers,
+        secondary.as_ref(),
+        http_bind.as_deref(),
+        grpc_bind.as_deref(),
     );
-    if let Some(ref sec) = secondary {
-        eprintln!("vd-srv also listening on {}", sec.display());
-    }
-    if let Some(ref http) = http_bind {
-        eprintln!("vd-srv HTTP transport on http://{http}");
-    }
-    if let Some(ref grpc) = grpc_bind {
-        eprintln!("vd-srv gRPC transport on grpc://{grpc}");
-    }
 
     let stop_serve = Arc::new(AtomicBool::new(false));
-    let mut handles = Vec::new();
-
-    {
-        let stop_flag = Arc::clone(&stop_serve);
-        let eng = engine.clone();
-        let ep = primary.clone();
-        handles.push(thread::spawn(move || {
-            let r = api::serve(&ep, eng.clone(), Arc::clone(&stop_flag));
-            eng.stop();
-            r
-        }));
-    }
-    if let Some(sec) = secondary {
-        let stop_flag = Arc::clone(&stop_serve);
-        let eng = engine.clone();
-        handles.push(thread::spawn(move || api::serve(&sec, eng, stop_flag)));
-    }
-    if let Some(bind) = http_bind {
-        let stop_flag = Arc::clone(&stop_serve);
-        let eng = engine.clone();
-        handles.push(thread::spawn(move || api::http::serve(&bind, eng, stop_flag)));
-    }
-    if let Some(bind) = grpc_bind {
-        let stop_flag = Arc::clone(&stop_serve);
-        let eng = engine.clone();
-        handles.push(thread::spawn(move || api::grpc::serve(&bind, eng, stop_flag)));
-    }
+    let handles = spawn_listeners(
+        &engine,
+        &stop_serve,
+        primary,
+        secondary,
+        http_bind,
+        grpc_bind,
+    );
 
     while !engine.is_stopped() && !stop_serve.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(200));
@@ -131,4 +85,98 @@ pub fn run(args: ServeArgs) -> Result<(), CliError> {
     let _ = fs::remove_file(paths::pid_path(&data));
     let _ = args.foreground;
     Ok(())
+}
+
+fn transport_status(
+    primary: &api::Endpoint,
+    secondary: Option<&api::Endpoint>,
+    http_bind: Option<&str>,
+    grpc_bind: Option<&str>,
+) -> TransportStatus {
+    let mut transports = TransportStatus::default();
+    match primary {
+        api::Endpoint::Uds(p) => {
+            transports.uds = Some(TransportEndpoint::on(format!("unix://{}", p.display())));
+        }
+        api::Endpoint::Tcp(a) => {
+            transports.tcp = Some(TransportEndpoint::on(format!("tcp://{a}")));
+        }
+        api::Endpoint::Pipe(p) => {
+            transports.uds = Some(TransportEndpoint::on(format!("pipe://{p}")));
+        }
+    }
+    if let Some(api::Endpoint::Tcp(a)) = secondary {
+        transports.tcp = Some(TransportEndpoint::on(format!("tcp://{a}")));
+    }
+    transports.http = Some(http_bind.map_or_else(TransportEndpoint::off, |b| {
+        TransportEndpoint::on(format!("http://{b}"))
+    }));
+    transports.grpc = Some(grpc_bind.map_or_else(TransportEndpoint::off, |b| {
+        TransportEndpoint::on(format!("grpc://{b}"))
+    }));
+    transports
+}
+
+fn log_listen(
+    primary: &api::Endpoint,
+    data: &std::path::Path,
+    workers: u32,
+    secondary: Option<&api::Endpoint>,
+    http_bind: Option<&str>,
+    grpc_bind: Option<&str>,
+) {
+    eprintln!(
+        "vd-srv listening on {} (data {}) workers={workers}",
+        primary.display(),
+        data.display()
+    );
+    if let Some(sec) = secondary {
+        eprintln!("vd-srv also listening on {}", sec.display());
+    }
+    if let Some(http) = http_bind {
+        eprintln!("vd-srv HTTP transport on http://{http}");
+    }
+    if let Some(grpc) = grpc_bind {
+        eprintln!("vd-srv gRPC transport on grpc://{grpc}");
+    }
+}
+
+fn spawn_listeners(
+    engine: &Engine,
+    stop_serve: &Arc<AtomicBool>,
+    primary: api::Endpoint,
+    secondary: Option<api::Endpoint>,
+    http_bind: Option<String>,
+    grpc_bind: Option<String>,
+) -> Vec<thread::JoinHandle<Result<(), String>>> {
+    let mut handles = Vec::new();
+    {
+        let stop_flag = Arc::clone(stop_serve);
+        let eng = engine.clone();
+        handles.push(thread::spawn(move || {
+            let r = api::serve(&primary, eng.clone(), Arc::clone(&stop_flag));
+            eng.stop();
+            r
+        }));
+    }
+    if let Some(sec) = secondary {
+        let stop_flag = Arc::clone(stop_serve);
+        let eng = engine.clone();
+        handles.push(thread::spawn(move || api::serve(&sec, eng, stop_flag)));
+    }
+    if let Some(bind) = http_bind {
+        let stop_flag = Arc::clone(stop_serve);
+        let eng = engine.clone();
+        handles.push(thread::spawn(move || {
+            api::http::serve(&bind, eng, stop_flag)
+        }));
+    }
+    if let Some(bind) = grpc_bind {
+        let stop_flag = Arc::clone(stop_serve);
+        let eng = engine.clone();
+        handles.push(thread::spawn(move || {
+            api::grpc::serve(&bind, eng, stop_flag)
+        }));
+    }
+    handles
 }

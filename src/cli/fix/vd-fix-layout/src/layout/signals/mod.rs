@@ -64,7 +64,9 @@ pub fn starts_with_cue(sentence: &str, cues: &[String]) -> bool {
     let trimmed = lower.trim_start();
     for cue in cues {
         let c = cue.to_lowercase();
-        if trimmed == c || trimmed.starts_with(&format!("{c} ")) || trimmed.starts_with(&format!("{c},"))
+        if trimmed == c
+            || trimmed.starts_with(&format!("{c} "))
+            || trimmed.starts_with(&format!("{c},"))
             || trimmed.starts_with(&format!("{c}."))
         {
             return true;

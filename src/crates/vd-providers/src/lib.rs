@@ -52,7 +52,7 @@ pub fn is_known_provider_field(field: &str) -> bool {
 /// One provider entry — `RunnerSpec`-shaped (ADR 0022 Decision 7), plus a
 /// `credentials` map (label → token) living in the same entry rather than a
 /// separate top-level secrets key.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -123,7 +123,8 @@ impl ProviderConfig {
     }
 
     pub fn temperature_or_default(&self) -> f64 {
-        self.option_f64("temperature").unwrap_or(DEFAULT_TEMPERATURE)
+        self.option_f64("temperature")
+            .unwrap_or(DEFAULT_TEMPERATURE)
     }
 
     pub fn timeout_secs_or_default(&self) -> u64 {
@@ -134,7 +135,7 @@ impl ProviderConfig {
 }
 
 /// Defaults for the Tier 2 `vd-fix-ai` polish pass.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FixAiConfig {
     /// Preferred backend when the CLI/job omits `--backend` /
     /// `options.backend`. One of [`FIX_AI_BACKENDS`] (after
@@ -144,7 +145,7 @@ pub struct FixAiConfig {
 }
 
 /// `{ "providers": { ... }, "fix_ai": { "backend": "..." } }`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProvidersFile {
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderConfig>,
@@ -156,10 +157,10 @@ impl ProvidersFile {
     fn merge_local_over(global: &Self, local: &Self) -> Self {
         let mut providers = global.providers.clone();
         for (ty, local_cfg) in &local.providers {
-            let merged = match providers.get(ty) {
-                Some(global_cfg) => ProviderConfig::merge_local_over(global_cfg, local_cfg),
-                None => local_cfg.clone(),
-            };
+            let merged = providers.get(ty).map_or_else(
+                || local_cfg.clone(),
+                |global_cfg| ProviderConfig::merge_local_over(global_cfg, local_cfg),
+            );
             providers.insert(ty.clone(), merged);
         }
         let fix_ai = match (&global.fix_ai, &local.fix_ai) {
@@ -252,12 +253,12 @@ pub fn set_fix_ai_backend(path: &Path, backend: &str) -> Result<(), String> {
 /// `~/.config/voxdecoder/config.json`.
 pub fn global_config_path() -> Result<PathBuf, String> {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        Ok(PathBuf::from(xdg).join("voxdecoder/config.json"))
-    } else if let Ok(home) = std::env::var("HOME") {
-        Ok(PathBuf::from(home).join(".config/voxdecoder/config.json"))
-    } else {
-        Err("neither HOME nor XDG_CONFIG_HOME set".into())
+        return Ok(PathBuf::from(xdg).join("voxdecoder/config.json"));
     }
+    if let Ok(home) = std::env::var("HOME") {
+        return Ok(PathBuf::from(home).join(".config/voxdecoder/config.json"));
+    }
+    Err("neither HOME nor XDG_CONFIG_HOME set".into())
 }
 
 /// Local project config path: `<project_root>/voxdecoder.config.json`.
@@ -273,19 +274,21 @@ fn load_providers_file(path: &Path) -> Result<ProvidersFile, String> {
     serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))
 }
 
-/// Load + merge global and local provider config (local overrides global,
-/// field-by-field — ADR 0022 Decision 3/7). `project_root` is the working
-/// directory whose `voxdecoder.config.json` sibling (if any) is the local
-/// layer; pass `None` when there is no project scope (global only).
+/// Load + merge global and local provider config.
+///
+/// Local overrides global, field-by-field (ADR 0022 Decision 3/7). `project_root`
+/// is the working directory whose `voxdecoder.config.json` sibling (if any) is
+/// the local layer; pass `None` when there is no project scope (global only).
 pub fn load_providers(project_root: Option<&Path>) -> Result<ProvidersFile, String> {
     let local_path = project_root.map(local_config_path);
     load_providers_from(&global_config_path()?, local_path.as_deref())
 }
 
-/// Same as [`load_providers`] but with explicit file paths instead of
-/// deriving them from `$HOME`/`$XDG_CONFIG_HOME` — lets tests inject tempdir
-/// paths directly instead of mutating the process-global env var (which
-/// would race against any other test doing the same in the same binary).
+/// Same as [`load_providers`] but with explicit file paths.
+///
+/// Derives nothing from `$HOME`/`$XDG_CONFIG_HOME` — lets tests inject tempdir
+/// paths directly instead of mutating the process-global env var (which would
+/// race against any other test doing the same in the same binary).
 pub fn load_providers_from(
     global_path: &Path,
     local_path: Option<&Path>,
@@ -298,9 +301,11 @@ pub fn load_providers_from(
     Ok(ProvidersFile::merge_local_over(&global, &local))
 }
 
-/// Resolve a provider's stored credential for `label`. Callers check the
-/// `VOXDECODER_<TYPE>_API_KEY` environment variable first (default label
-/// only, ADR 0022 Decision 7) — this only covers the config-file half.
+/// Resolve a provider's stored credential for `label`.
+///
+/// Callers check the `VOXDECODER_<TYPE>_API_KEY` environment variable first
+/// (default label only, ADR 0022 Decision 7) — this only covers the config-file
+/// half.
 pub fn resolve_credential<'a>(
     providers: &'a ProvidersFile,
     provider_type: &str,
@@ -320,9 +325,14 @@ pub fn env_var_name(provider_type: &str) -> String {
     format!("VOXDECODER_{}_API_KEY", provider_type.to_ascii_uppercase())
 }
 
-/// Full resolution order (ADR 0022 Decision 7): env var (default label
-/// only), then config-file credential for `label`.
-pub fn resolve_api_key(providers: &ProvidersFile, provider_type: &str, label: &str) -> Option<String> {
+/// Full resolution order (ADR 0022 Decision 7).
+///
+/// Env var (default label only), then config-file credential for `label`.
+pub fn resolve_api_key(
+    providers: &ProvidersFile,
+    provider_type: &str,
+    label: &str,
+) -> Option<String> {
     if label == "default" {
         if let Ok(v) = std::env::var(env_var_name(provider_type)) {
             if !v.is_empty() {
@@ -333,11 +343,12 @@ pub fn resolve_api_key(providers: &ProvidersFile, provider_type: &str, label: &s
     resolve_credential(providers, provider_type, label).map(str::to_string)
 }
 
-/// Read-modify-write a single provider field at `path` (global or local
-/// `voxdecoder.config.json`). Top-level: `api_key`/`model`/`url`. Options
-/// (stored under `providers.<type>.options`): `temperature`, `timeout_secs`,
-/// `max_tokens`, `host`, `oauth_url`, `scope`, `num_ctx`, `num_predict`.
-/// Creates parent dirs and the file itself if missing.
+/// Read-modify-write a single provider field at `path`.
+///
+/// `path` is the global or local `voxdecoder.config.json`. Top-level:
+/// `api_key`/`model`/`url`. Options (stored under `providers.<type>.options`):
+/// `temperature`, `timeout_secs`, `max_tokens`, `host`, `oauth_url`, `scope`,
+/// `num_ctx`, `num_predict`. Creates parent dirs and the file itself if missing.
 pub fn set_field(path: &Path, provider_type: &str, field: &str, value: &str) -> Result<(), String> {
     let mut file = load_providers_file(path)?;
     let entry = file.providers.entry(provider_type.to_string()).or_default();
@@ -376,13 +387,10 @@ pub fn get_field(path: &Path, provider_type: &str, field: &str) -> Result<Option
         "api_key" => entry.credentials.get("default").cloned(),
         "model" => entry.model.clone(),
         "url" => entry.url.clone(),
-        opt if PROVIDER_OPTION_FIELDS.contains(&opt) => entry
-            .options
-            .get(opt)
-            .map(|v| match v {
-                serde_json::Value::String(s) => s.clone(),
-                other => other.to_string(),
-            }),
+        opt if PROVIDER_OPTION_FIELDS.contains(&opt) => entry.options.get(opt).map(|v| match v {
+            serde_json::Value::String(s) => s.clone(),
+            other => other.to_string(),
+        }),
         other => {
             return Err(format!(
                 "unknown provider field: {other} (expected one of: {}, {})",
@@ -623,7 +631,10 @@ mod tests {
         set_field(&path, "gigachat", "api_key", "secret123").unwrap();
         let loaded = load_providers_file(&path).unwrap();
         assert_eq!(
-            loaded.providers["gigachat"].credentials.get("default").unwrap(),
+            loaded.providers["gigachat"]
+                .credentials
+                .get("default")
+                .unwrap(),
             "secret123"
         );
     }
@@ -640,7 +651,10 @@ mod tests {
         let loaded = load_providers_file(&path).unwrap();
         assert_eq!(loaded.providers["openai"].model.as_deref(), Some("gpt-4o"));
         assert_eq!(loaded.providers["openai"].credentials["default"], "o");
-        assert_eq!(loaded.providers["gigachat"].credentials["default"], "g-secret");
+        assert_eq!(
+            loaded.providers["gigachat"].credentials["default"],
+            "g-secret"
+        );
     }
 
     #[test]
@@ -675,16 +689,20 @@ mod tests {
         set_field(&path, "gigachat", "oauth_url", "https://oauth.example").unwrap();
         set_field(&path, "ollama", "host", "http://127.0.0.1:11434").unwrap();
         assert_eq!(
-            get_field(&path, "openai", "temperature").unwrap().as_deref(),
+            get_field(&path, "openai", "temperature")
+                .unwrap()
+                .as_deref(),
             Some("0.25")
         );
         assert_eq!(
-            get_field(&path, "openai", "timeout_secs").unwrap().as_deref(),
+            get_field(&path, "openai", "timeout_secs")
+                .unwrap()
+                .as_deref(),
             Some("90")
         );
         let loaded = load_providers_file(&path).unwrap();
         let openai = &loaded.providers["openai"];
-        assert_eq!(openai.temperature_or_default(), 0.25);
+        assert!((openai.temperature_or_default() - 0.25).abs() < f64::EPSILON);
         assert_eq!(openai.timeout_secs_or_default(), 90);
         assert_eq!(openai.option_u64("max_tokens"), Some(2048));
         assert_eq!(
@@ -761,10 +779,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(
-            resolve_fix_ai_backend_from(&file),
-            DEFAULT_FIX_AI_BACKEND
-        );
+        assert_eq!(resolve_fix_ai_backend_from(&file), DEFAULT_FIX_AI_BACKEND);
     }
 
     #[test]

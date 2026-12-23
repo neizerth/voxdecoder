@@ -54,9 +54,8 @@ pub fn find_ytdlp() -> Result<PathBuf, ImportError> {
             return Ok(path);
         }
     }
-    which("yt-dlp").ok_or_else(|| {
-        ImportError::Unavailable("yt-dlp not found on PATH (set VD_YTDLP)".into())
-    })
+    which("yt-dlp")
+        .ok_or_else(|| ImportError::Unavailable("yt-dlp not found on PATH (set VD_YTDLP)".into()))
 }
 
 pub fn find_ffmpeg() -> Result<PathBuf, ImportError> {

@@ -53,7 +53,8 @@ pub fn install(provider: &str) -> Result<PathBuf, String> {
         notes: if provider == "stub" {
             "Deterministic stub; no heavy assets.".into()
         } else {
-            "Asset pack registered. Local inference runtime for this provider lands in a follow-up.".into()
+            "Asset pack registered. Local inference runtime for this provider lands in a follow-up."
+                .into()
         },
     };
     let text = toml_manifest(&manifest)?;

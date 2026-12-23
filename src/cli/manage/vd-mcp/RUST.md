@@ -8,6 +8,7 @@ Pinned toolchain: [`rust-toolchain.toml`](../../../../rust-toolchain.toml) (`sta
 |------|--------|----------------------|
 | rustfmt | [`rustfmt.toml`](../../../../rustfmt.toml) | `cargo fmt --all -- --check` |
 | clippy | [`clippy.toml`](../../../../clippy.toml) + workspace lints | `cargo clippy -p vd-mcp --all-targets -- -D warnings` |
+| metrics | [`scripts/lint-metrics.sh`](../../../../scripts/lint-metrics.sh) + [`clippy.toml`](../../../../clippy.toml) | `./scripts/lint-metrics.sh` |
 | unit | `tests/unit/` | `cargo test -p vd-mcp --test unit` |
 | integration | `tests/integration/` | `cargo test -p vd-mcp --test integration` |
 | e2e | `tests/e2e/` | `cargo test -p vd-mcp --test e2e` |

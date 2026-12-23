@@ -1,4 +1,5 @@
 //! Run logic: read → chunk → prompt → Ollama → validate → write.
+//!
 //! Chunking + length/speaker checks stop the model from collapsing a long
 //! meeting into a one-paragraph meta-summary (ADR 0011: transcript stays a
 //! transcript).
@@ -6,13 +7,14 @@
 use std::path::{Path, PathBuf};
 
 use crate::anthropic::{AnthropicClient, AnthropicError};
-use crate::chunk::{self, DEFAULT_MAX_CHARS};
 use crate::gigachat::{GigaChatClient, GigaChatError};
-use crate::hygiene;
 use crate::ollama::{OllamaClient, OllamaError};
 use crate::openai::{OpenAiClient, OpenAiError};
-use crate::prompt::{self, Strategy};
-use vd_progress::{Progress, ProgressEvent};
+use crate::prompt::Strategy;
+#[path = "run_polish.rs"]
+mod polish;
+use polish::{polish_transcript, PolishArgs};
+use vd_progress::Progress;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -37,8 +39,7 @@ pub enum RunError {
 impl RunError {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::MissingInput(_) => 3,
-            Self::OutputExists(_) => 3,
+            Self::MissingInput(_) | Self::OutputExists(_) => 3,
             Self::Io(..) => 1,
             Self::Ollama(_) | Self::GigaChat(_) | Self::OpenAi(_) | Self::Anthropic(_) => 4,
             Self::NoStrategy => 2,
@@ -56,7 +57,12 @@ pub enum Backend {
 }
 
 impl Backend {
-    fn generate(&self, model: &str, prompt: &str, input_chars: usize) -> Result<String, RunError> {
+    pub(crate) fn generate(
+        &self,
+        model: &str,
+        prompt: &str,
+        input_chars: usize,
+    ) -> Result<String, RunError> {
         match self {
             Self::Ollama(c) => Ok(c.generate(model, prompt, input_chars)?),
             Self::GigaChat(c) => Ok(c.generate(model, prompt, input_chars)?),
@@ -66,9 +72,10 @@ impl Backend {
     }
 }
 
-/// In place by default — same file the caller passed as `--input`, matching
-/// every other `fix-*` stage's chaining convention. Requires `--overwrite`
-/// (same rule as any other write to an already-existing path).
+/// In place by default — same file the caller passed as `--input`.
+///
+/// Matches every other `fix-*` stage's chaining convention. Requires
+/// `--overwrite` (same rule as any other write to an already-existing path).
 pub fn default_output_path(input: &Path) -> PathBuf {
     input.to_path_buf()
 }
@@ -112,16 +119,16 @@ pub fn run(req: &RunRequest, progress: &Progress) -> Result<RunOutcome, RunError
     let transcript =
         std::fs::read_to_string(&req.input).map_err(|e| RunError::Io(req.input.clone(), e))?;
 
-    let cleaned = polish_transcript(
-        &transcript,
-        &req.strategies,
-        &req.model,
-        &req.backend,
-        req.glossary.as_deref(),
-        req.quiet,
-        Some(&output_path),
+    let cleaned = polish_transcript(PolishArgs {
+        transcript: &transcript,
+        strategies: &req.strategies,
+        model: &req.model,
+        backend: &req.backend,
+        glossary: req.glossary.as_deref(),
+        quiet: req.quiet,
+        flush_to: Some(&output_path),
         progress,
-    )?;
+    })?;
 
     // Final write (also flushed incrementally during polish).
     std::fs::write(&output_path, &cleaned).map_err(|e| RunError::Io(output_path.clone(), e))?;
@@ -130,96 +137,6 @@ pub fn run(req: &RunRequest, progress: &Progress) -> Result<RunOutcome, RunError
         output_path,
         char_count: cleaned.chars().count(),
     })
-}
-
-/// Chunk → generate → accept-or-keep-original → join.
-/// When `flush_to` is set, rewrite that path after every chunk so a long run
-/// does not lose all work if killed mid-way. Emits `phase_segment` progress
-/// per chunk (chunk index / total) — the only real progress signal this
-/// stage has: each chunk is its own Ollama round-trip, and a long transcript
-/// can mean dozens of them, so without this the Runtime has nothing to show
-/// but a frozen percent for the whole step.
-fn polish_transcript(
-    transcript: &str,
-    strategies: &[Strategy],
-    model: &str,
-    backend: &Backend,
-    glossary: Option<&str>,
-    quiet: bool,
-    flush_to: Option<&Path>,
-    progress: &Progress,
-) -> Result<String, RunError> {
-    let chunks = chunk::chunk_transcript(transcript, DEFAULT_MAX_CHARS);
-    let total = chunks.len();
-    let mut out = String::with_capacity(transcript.len());
-
-    for (i, piece) in chunks.into_iter().enumerate() {
-        let percent = if total == 0 {
-            50
-        } else {
-            (((i + 1) * 99 / total).clamp(1, 99)) as u8
-        };
-        progress.emit(&ProgressEvent::phase_segment(
-            "polishing",
-            percent,
-            (i + 1) as u32,
-            total.max(1) as u32,
-        ));
-        if !quiet {
-            eprintln!(
-                "chunk {}/{} ({} chars)…",
-                i + 1,
-                total,
-                piece.chars().count()
-            );
-        }
-        let prompt_text = prompt::build(strategies, &piece, glossary);
-        let kept = match backend.generate(model, &prompt_text, piece.chars().count()) {
-            Ok(raw) => {
-                let candidate = chunk::normalize_model_output(&raw);
-                if chunk::accept_chunk(&piece, &candidate) {
-                    if !quiet {
-                        eprintln!(
-                            "chunk {}/{} ok ({} → {} chars)",
-                            i + 1,
-                            total,
-                            piece.chars().count(),
-                            candidate.chars().count()
-                        );
-                    }
-                    candidate
-                } else {
-                    if !quiet {
-                        eprintln!(
-                            "chunk {}/{} rejected — keeping original ({} chars)",
-                            i + 1,
-                            total,
-                            piece.chars().count()
-                        );
-                    }
-                    piece.clone()
-                }
-            }
-            Err(e) => {
-                // Timeout / backend blip: keep original chunk, continue.
-                if !quiet {
-                    eprintln!("chunk {}/{} error ({e}) — keeping original", i + 1, total);
-                }
-                piece.clone()
-            }
-        };
-        // Mechanical hygiene always runs (model often leaves э-э / да-да / casing).
-        let polished = hygiene::apply(&kept);
-        out.push_str(&polished);
-        if !polished.ends_with('\n') && piece.ends_with('\n') {
-            out.push('\n');
-        }
-        if let Some(path) = flush_to {
-            std::fs::write(path, &out).map_err(|e| RunError::Io(path.to_path_buf(), e))?;
-        }
-    }
-
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -264,7 +181,10 @@ mod tests {
             glossary: None,
             quiet: true,
         };
-        assert!(matches!(run(&req, &Progress::new(vd_progress::ProgressMode::None)).unwrap_err(), RunError::NoStrategy));
+        assert!(matches!(
+            run(&req, &Progress::new(vd_progress::ProgressMode::None)).unwrap_err(),
+            RunError::NoStrategy
+        ));
     }
 
     #[test]
@@ -285,6 +205,9 @@ mod tests {
             glossary: None,
             quiet: true,
         };
-        assert!(matches!(run(&req, &Progress::new(vd_progress::ProgressMode::None)).unwrap_err(), RunError::OutputExists(_)));
+        assert!(matches!(
+            run(&req, &Progress::new(vd_progress::ProgressMode::None)).unwrap_err(),
+            RunError::OutputExists(_)
+        ));
     }
 }

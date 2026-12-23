@@ -129,17 +129,23 @@ pub fn resolve_provider(spec: &RunnerSpec) -> Result<Box<dyn ExecutionRunner>, P
     resolve_runner(spec)
 }
 
-/// Real cloud runners (ADR 0022) — `resolve_runner` stays untouched (the
-/// job-file/recipe-graph path has no credential to give it yet); this is the
-/// entry point for the prompt-file flow, which resolves a credential via
-/// `config::providers` before calling here. Falls back to `resolve_runner`'s
-/// existing `Unavailable` behavior when no `api_key` is supplied, or for any
-/// type this ADR hasn't wired real HTTP for.
+/// Real cloud runners (ADR 0022).
+///
+/// `resolve_runner` stays untouched (the job-file/recipe-graph path has no
+/// credential to give it yet); this is the entry point for the prompt-file
+/// flow, which resolves a credential via `config::providers` before calling
+/// here. Falls back to `resolve_runner`'s existing `Unavailable` behavior
+/// when no `api_key` is supplied, or for any type this ADR hasn't wired
+/// real HTTP for.
 pub fn resolve_runner_with_credential(
     spec: &RunnerSpec,
     api_key: Option<&str>,
 ) -> Result<Box<dyn ExecutionRunner>, PostprocessError> {
-    let t = if spec.r#type.is_empty() { "stub" } else { spec.r#type.as_str() };
+    let t = if spec.r#type.is_empty() {
+        "stub"
+    } else {
+        spec.r#type.as_str()
+    };
     validate_runner_type(t)?;
     let Some(api_key) = api_key else {
         return resolve_runner(spec);
@@ -155,7 +161,10 @@ pub fn resolve_runner_with_credential(
         })),
         "anthropic" => Ok(Box::new(AnthropicRunner {
             api_key: api_key.to_string(),
-            model: spec.model.clone().unwrap_or_else(|| "claude-3-5-sonnet-latest".into()),
+            model: spec
+                .model
+                .clone()
+                .unwrap_or_else(|| "claude-3-5-sonnet-latest".into()),
             url: spec
                 .url
                 .clone()
@@ -174,9 +183,7 @@ pub fn resolve_runner_with_credential(
                 .get("oauth_url")
                 .and_then(|v| v.as_str())
                 .map(str::to_string)
-                .unwrap_or_else(|| {
-                    "https://ngw.devices.sberbank.ru:9443/api/v2/oauth".into()
-                });
+                .unwrap_or_else(|| "https://ngw.devices.sberbank.ru:9443/api/v2/oauth".into());
             let scope = spec
                 .options
                 .get("scope")
@@ -188,10 +195,9 @@ pub fn resolve_runner_with_credential(
                 oauth_url,
                 scope,
                 model: spec.model.clone().unwrap_or_else(|| "GigaChat".into()),
-                url: spec
-                    .url
-                    .clone()
-                    .unwrap_or_else(|| "https://gigachat.devices.sberbank.ru/api/v1/chat/completions".into()),
+                url: spec.url.clone().unwrap_or_else(|| {
+                    "https://gigachat.devices.sberbank.ru/api/v1/chat/completions".into()
+                }),
             }))
         }
         _ => resolve_runner(spec),
@@ -275,7 +281,9 @@ impl ExecutionRunner for OpenAiRunner {
         let text = resp
             .pointer("/choices/0/message/content")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| PostprocessError::Other(format!("openai: unexpected response shape: {resp}")))?;
+            .ok_or_else(|| {
+                PostprocessError::Other(format!("openai: unexpected response shape: {resp}"))
+            })?;
         write_all_outputs(req, text)
     }
 }
@@ -304,7 +312,9 @@ impl ExecutionRunner for AnthropicRunner {
         let text = resp
             .pointer("/content/0/text")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| PostprocessError::Other(format!("anthropic: unexpected response shape: {resp}")))?;
+            .ok_or_else(|| {
+                PostprocessError::Other(format!("anthropic: unexpected response shape: {resp}"))
+            })?;
         write_all_outputs(req, text)
     }
 }
@@ -327,7 +337,11 @@ struct GigaChatRunner {
 /// this code can't account for without a real endpoint to test against; if
 /// it fails with a TLS error, that's the likely cause, not a bug in the
 /// request shape itself.
-fn gigachat_oauth_token(oauth_url: &str, auth_key: &str, scope: &str) -> Result<String, PostprocessError> {
+fn gigachat_oauth_token(
+    oauth_url: &str,
+    auth_key: &str,
+    scope: &str,
+) -> Result<String, PostprocessError> {
     let rq_uid = format!(
         "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
         (rand_u64() & 0xffff_ffff) as u32,
@@ -344,20 +358,25 @@ fn gigachat_oauth_token(oauth_url: &str, auth_key: &str, scope: &str) -> Result<
         .set("Content-Type", "application/x-www-form-urlencoded")
         .send_form(&[("scope", scope)])
         .map_err(|e| PostprocessError::Other(format!("gigachat oauth {oauth_url}: {e}")))?;
-    let v: serde_json::Value = resp
-        .into_json()
-        .map_err(|e| PostprocessError::Other(format!("gigachat oauth: invalid JSON response: {e}")))?;
+    let v: serde_json::Value = resp.into_json().map_err(|e| {
+        PostprocessError::Other(format!("gigachat oauth: invalid JSON response: {e}"))
+    })?;
     v.get("access_token")
         .and_then(|t| t.as_str())
         .map(str::to_string)
-        .ok_or_else(|| PostprocessError::Other(format!("gigachat oauth: no access_token in response: {v}")))
+        .ok_or_else(|| {
+            PostprocessError::Other(format!("gigachat oauth: no access_token in response: {v}"))
+        })
 }
 
 /// Good enough entropy for an `RqUID` (GigaChat just wants a unique-looking
 /// UUID-shaped string per request, not a cryptographic guarantee).
 fn rand_u64() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let seed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64;
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
     seed ^ (seed.rotate_left(17)) ^ (std::process::id() as u64)
 }
 
@@ -369,11 +388,18 @@ impl ExecutionRunner for GigaChatRunner {
             "messages": [{"role": "user", "content": req.rendered_body}],
         });
         let auth = format!("Bearer {access_token}");
-        let resp = http_post_json_with_agent(&sber_trusting_agent(), &self.url, &[("Authorization", &auth)], &body)?;
+        let resp = http_post_json_with_agent(
+            &sber_trusting_agent(),
+            &self.url,
+            &[("Authorization", &auth)],
+            &body,
+        )?;
         let text = resp
             .pointer("/choices/0/message/content")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| PostprocessError::Other(format!("gigachat: unexpected response shape: {resp}")))?;
+            .ok_or_else(|| {
+                PostprocessError::Other(format!("gigachat: unexpected response shape: {resp}"))
+            })?;
         write_all_outputs(req, text)
     }
 }
@@ -386,13 +412,11 @@ impl ExecutionRunner for StubRunner {
     fn execute(&self, req: &RunnerInvoke<'_>) -> Result<(), PostprocessError> {
         for (out, path) in req.outputs.iter().zip(req.output_paths.iter()) {
             if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| PostprocessError::Other(e.to_string()))?;
+                fs::create_dir_all(parent).map_err(|e| PostprocessError::Other(e.to_string()))?;
             }
             let body = stub_body(out, req.rendered_body, self.model.as_deref(), req.variables);
-            fs::write(path, body).map_err(|e| {
-                PostprocessError::Other(format!("write {}: {e}", path.display()))
-            })?;
+            fs::write(path, body)
+                .map_err(|e| PostprocessError::Other(format!("write {}: {e}", path.display())))?;
         }
         Ok(())
     }
@@ -404,11 +428,7 @@ fn stub_body(
     model: Option<&str>,
     variables: &BTreeMap<String, String>,
 ) -> String {
-    let fmt = out
-        .r#type
-        .as_deref()
-        .or(out.mime.as_deref())
-        .unwrap_or("");
+    let fmt = out.r#type.as_deref().or(out.mime.as_deref()).unwrap_or("");
     let path_hint = out.path.as_deref().unwrap_or(out.artifact.as_str());
     let is_json = fmt.contains("json")
         || Path::new(path_hint)
@@ -506,9 +526,7 @@ mod cloud_runner_tests {
 
     #[test]
     fn openai_runner_parses_chat_completions_response() {
-        let url = mock_server(
-            r#"{"choices":[{"message":{"content":"cleaned text"}}]}"#,
-        );
+        let url = mock_server(r#"{"choices":[{"message":{"content":"cleaned text"}}]}"#);
         let runner = OpenAiRunner {
             api_key: "sk-test".into(),
             model: "gpt-4o-mini".into(),

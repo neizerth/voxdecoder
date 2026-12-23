@@ -16,7 +16,57 @@ use crate::model::{AlignmentReference, DiarizationEnabled, InputPurpose, InputRo
 
 pub fn build_job(resolved: &ResolvedMeeting, options: &BuildOptions) -> Result<Job, PlanError> {
     let mut root: Vec<WorkflowNode> = Vec::new();
+    append_context_step(resolved, &mut root);
 
+    let pads = preprocess::compute_align_pads(resolved);
+    let text_ids = append_text_branches(resolved, options, &pads, &mut root)?;
+
+    let want_diarize = should_diarize(resolved)?;
+    let timeline_id = append_optional_diarize(resolved, options, &pads, want_diarize, &mut root)?;
+    let mix_ref = append_optional_mix_ref(resolved, options, &pads, want_diarize, &mut root)?;
+
+    if text_ids.is_empty() && timeline_id.is_none() && mix_ref.is_none() {
+        return Err(PlanError::Usage(
+            "planner produced no mergeable artifacts".into(),
+        ));
+    }
+
+    append_merge_and_followups(
+        resolved,
+        options,
+        &text_ids,
+        timeline_id.as_deref(),
+        mix_ref.as_deref(),
+        &mut root,
+    )?;
+
+    Ok(Job {
+        version: 1,
+        // Meeting Jobs key the global cache on run identity, not content hash (ADR 0017
+        // Decision B) — a meeting has many inputs, no single file to hash. `resolve_job`
+        // uses this id verbatim as the cache key when set.
+        id: Some(vd_artifact::new_job_id()),
+        name: Some("meeting".into()),
+        working_dir: Some(resolved.working_dir.clone()),
+        input: JobInput {
+            audio: meeting_job_audio(resolved),
+        },
+        context: meeting_job_context(resolved),
+        output: JobOutput {
+            dir: resolved.output.dir.clone(),
+        },
+        continue_on_error: options.executor.continue_on_error,
+        max_parallel: options.executor.max_parallel.or(Some(4)),
+        resources: default_meeting_resources(
+            &options.executor.resources,
+            options.ai_clean_enabled,
+            options.cloud_postprocess,
+        ),
+        steps: root,
+    })
+}
+
+fn append_context_step(resolved: &ResolvedMeeting, root: &mut Vec<WorkflowNode>) {
     if resolved.has_context {
         if let Some(ctx) = resolved
             .inputs
@@ -29,15 +79,20 @@ pub fn build_job(resolved: &ResolvedMeeting, options: &BuildOptions) -> Result<J
             root.push(step.into());
         }
     }
+}
 
-    let pads = preprocess::compute_align_pads(resolved);
-
+fn append_text_branches(
+    resolved: &ResolvedMeeting,
+    options: &BuildOptions,
+    pads: &preprocess::AlignPads,
+    root: &mut Vec<WorkflowNode>,
+) -> Result<Vec<String>, PlanError> {
     let mut branch_nodes: Vec<WorkflowNode> = Vec::new();
     let mut text_ids: Vec<String> = Vec::new();
     for &idx in &resolved.text_sources {
         let src = &resolved.inputs[idx];
         let mut leafs: Vec<Step> = Vec::new();
-        let final_id = transcript::append_branch(&mut leafs, src, options, &pads)?;
+        let final_id = transcript::append_branch(&mut leafs, src, options, pads)?;
         text_ids.push(final_id);
         let seq: Vec<WorkflowNode> = leafs.into_iter().map(Into::into).collect();
         branch_nodes.push(WorkflowNode::sequence(seq));
@@ -51,39 +106,56 @@ pub fn build_job(resolved: &ResolvedMeeting, options: &BuildOptions) -> Result<J
     } else if branch_nodes.len() > 1 {
         root.push(WorkflowNode::parallel(branch_nodes));
     }
+    Ok(text_ids)
+}
 
-    let want_diarize = should_diarize(resolved)?;
-    let timeline_id = if want_diarize {
-        let mut leafs = Vec::new();
-        let id = diarize::append_diarize(&mut leafs, resolved, options, &pads)?;
-        root.extend(leafs.into_iter().map(Into::into));
-        Some(id)
-    } else {
-        None
-    };
-
-    let mix_ref = if wants_mix_reference(resolved, want_diarize) {
-        let mut leafs = Vec::new();
-        let id = append_mix_ref(&mut leafs, resolved, options, &pads)?;
-        root.extend(leafs.into_iter().map(Into::into));
-        Some(id)
-    } else {
-        None
-    };
-
-    if text_ids.is_empty() && timeline_id.is_none() && mix_ref.is_none() {
-        return Err(PlanError::Usage(
-            "planner produced no mergeable artifacts".into(),
-        ));
+fn append_optional_diarize(
+    resolved: &ResolvedMeeting,
+    options: &BuildOptions,
+    pads: &preprocess::AlignPads,
+    want_diarize: bool,
+    root: &mut Vec<WorkflowNode>,
+) -> Result<Option<String>, PlanError> {
+    if !want_diarize {
+        return Ok(None);
     }
+    let mut leafs = Vec::new();
+    let id = diarize::append_diarize(&mut leafs, resolved, options, pads)?;
+    root.extend(leafs.into_iter().map(Into::into));
+    Ok(Some(id))
+}
 
+fn append_optional_mix_ref(
+    resolved: &ResolvedMeeting,
+    options: &BuildOptions,
+    pads: &preprocess::AlignPads,
+    want_diarize: bool,
+    root: &mut Vec<WorkflowNode>,
+) -> Result<Option<String>, PlanError> {
+    if !wants_mix_reference(resolved, want_diarize) {
+        return Ok(None);
+    }
+    let mut leafs = Vec::new();
+    let id = append_mix_ref(&mut leafs, resolved, options, pads)?;
+    root.extend(leafs.into_iter().map(Into::into));
+    Ok(Some(id))
+}
+
+fn append_merge_and_followups(
+    resolved: &ResolvedMeeting,
+    options: &BuildOptions,
+    text_ids: &[String],
+    timeline_id: Option<&str>,
+    mix_ref: Option<&str>,
+    root: &mut Vec<WorkflowNode>,
+) -> Result<(), PlanError> {
     let mut merge_leafs = Vec::new();
     merge::append_merge(
         &mut merge_leafs,
         resolved,
-        &text_ids,
-        timeline_id.as_deref(),
-        mix_ref.as_deref(),
+        text_ids,
+        timeline_id,
+        mix_ref,
         options,
     )?;
     root.extend(merge_leafs.into_iter().map(Into::into));
@@ -114,8 +186,11 @@ pub fn build_job(resolved: &ResolvedMeeting, options: &BuildOptions) -> Result<J
     if options.cloud_postprocess {
         root.push(append_cloud_postprocess(options, last_step_id).into());
     }
+    Ok(())
+}
 
-    let context = if resolved.has_context {
+fn meeting_job_context(resolved: &ResolvedMeeting) -> JobContext {
+    if resolved.has_context {
         let docs = resolved
             .inputs
             .iter()
@@ -127,9 +202,11 @@ pub fn build_job(resolved: &ResolvedMeeting, options: &BuildOptions) -> Result<J
         }
     } else {
         JobContext::default()
-    };
+    }
+}
 
-    let audio = resolved
+fn meeting_job_audio(resolved: &ResolvedMeeting) -> Option<PathBuf> {
+    resolved
         .inputs
         .iter()
         .find(|i| i.role == InputRole::Room)
@@ -140,37 +217,12 @@ pub fn build_job(resolved: &ResolvedMeeting, options: &BuildOptions) -> Result<J
                 .find(|i| i.role == InputRole::Participant)
         })
         .and_then(|i| {
-            if i.url.is_some() {
-                None
-            } else if i.path.as_os_str().is_empty() {
+            if i.url.is_some() || i.path.as_os_str().is_empty() {
                 None
             } else {
                 Some(i.path.clone())
             }
-        });
-
-    Ok(Job {
-        version: 1,
-        // Meeting Jobs key the global cache on run identity, not content hash (ADR 0017
-        // Decision B) — a meeting has many inputs, no single file to hash. `resolve_job`
-        // uses this id verbatim as the cache key when set.
-        id: Some(vd_artifact::new_job_id()),
-        name: Some("meeting".into()),
-        working_dir: Some(resolved.working_dir.clone()),
-        input: JobInput { audio },
-        context,
-        output: JobOutput {
-            dir: resolved.output.dir.clone(),
-        },
-        continue_on_error: options.executor.continue_on_error,
-        max_parallel: options.executor.max_parallel.or(Some(4)),
-        resources: default_meeting_resources(
-            &options.executor.resources,
-            options.ai_clean_enabled,
-            options.cloud_postprocess,
-        ),
-        steps: root,
-    })
+        })
 }
 
 fn default_meeting_resources(

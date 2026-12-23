@@ -1,8 +1,8 @@
 //! pyannote provider — assets installable; local runtime TBD.
 
+use crate::artifact::SpeakerTimeline;
 use crate::assets;
 use crate::backend::{Backend, DiarizeError, DiarizeRequest};
-use crate::artifact::SpeakerTimeline;
 
 pub struct PyannoteBackend;
 

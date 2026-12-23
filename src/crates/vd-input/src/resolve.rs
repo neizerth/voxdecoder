@@ -34,11 +34,14 @@ impl<'a> ResolveContext<'a> {
     }
 }
 
+/// Runtime Job Store lookup used to resolve `artifact:` inputs.
+pub type ArtifactLookup<'a> = &'a dyn Fn(&str) -> Result<PathBuf, String>;
+
 /// Resolve a user [`InputSource`] into Runtime artifacts.
 pub fn resolve(
     source: &InputSource,
     ctx: &ResolveContext<'_>,
-    artifact_lookup: Option<&dyn Fn(&str) -> Result<PathBuf, String>>,
+    artifact_lookup: Option<ArtifactLookup<'_>>,
 ) -> Result<ResolvedInput, InputError> {
     source.validate_xor()?;
 
@@ -115,11 +118,10 @@ fn resolve_url_source(url: &str, ctx: &ResolveContext<'_>) -> Result<ResolvedInp
 
 fn resolve_artifact(
     id: &str,
-    artifact_lookup: Option<&dyn Fn(&str) -> Result<PathBuf, String>>,
+    artifact_lookup: Option<ArtifactLookup<'_>>,
 ) -> Result<ResolvedInput, InputError> {
-    let lookup = artifact_lookup.ok_or_else(|| {
-        InputError::Invalid("artifact inputs require a Runtime Job Store".into())
-    })?;
+    let lookup = artifact_lookup
+        .ok_or_else(|| InputError::Invalid("artifact inputs require a Runtime Job Store".into()))?;
     let path = lookup(id).map_err(InputError::Invalid)?;
     Ok(ResolvedInput {
         kind: SourceKind::Artifact,

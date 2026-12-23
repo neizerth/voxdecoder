@@ -70,9 +70,7 @@ struct TermsFile {
 pub fn is_assets_dir(path: &Path) -> bool {
     path.is_dir()
         && (path.join(TERMS_NAME).is_file()
-            || LEGACY_TERMS_NAMES
-                .iter()
-                .any(|n| path.join(n).is_file())
+            || LEGACY_TERMS_NAMES.iter().any(|n| path.join(n).is_file())
             || path.join(MD_DIR).is_dir())
 }
 
@@ -272,8 +270,9 @@ pub fn is_terms_file(path: &Path) -> bool {
     })
 }
 
-/// Terms/glossary files sitting directly in `dir` (non-recursive) — the
-/// "next to the audio file" autodiscovery case: a loose `terms.yml` or
+/// Terms/glossary files sitting directly in `dir` (non-recursive).
+///
+/// The "next to the audio file" autodiscovery case: a loose `terms.yml` or
 /// `*.dict.yaml` beside the input doesn't need a `.voxdecoder/` wrapper.
 /// Sorted for deterministic merge order.
 pub fn sibling_dict_files(dir: &Path) -> Vec<PathBuf> {

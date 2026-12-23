@@ -15,7 +15,10 @@ use crate::resolve::Platform;
 const BUNDLE_NAME: &str = "voxdecoder.mcpb";
 
 pub fn packaging_mcp_dir(platform: &Platform) -> Option<PathBuf> {
-    platform.workspace.as_ref().map(|ws| ws.join("packaging/mcp"))
+    platform
+        .workspace
+        .as_ref()
+        .map(|ws| ws.join("packaging/mcp"))
 }
 
 pub fn bundle_path() -> PathBuf {
@@ -55,37 +58,7 @@ pub fn build(platform: &Platform, dry_run: bool) -> Result<PathBuf, Error> {
     )
     .map_err(|e| Error::Message(e.to_string()))?;
 
-    if let Some(obj) = manifest.as_object_mut() {
-        obj.insert(
-            "built_at".into(),
-            json!(chrono_like_now()),
-        );
-        let mut server = obj
-            .get("server")
-            .cloned()
-            .unwrap_or_else(|| json!({}))
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        let mut env = serde_json::Map::new();
-        env.insert("VD_TRANSPORT".into(), json!(platform.transport));
-        env.insert(
-            "VD_SOCKET".into(),
-            json!(platform.socket.display().to_string()),
-        );
-        if let Some(http) = &platform.http {
-            env.insert("VD_HTTP".into(), json!(http));
-        }
-        server.insert(
-            "mcp_config".into(),
-            json!({
-                "command": mcp_bin.display().to_string(),
-                "args": [],
-                "env": env,
-            }),
-        );
-        obj.insert("server".into(), Value::Object(server));
-    }
+    stamp_manifest(&mut manifest, platform, &mcp_bin);
 
     if dry_run {
         eprintln!(
@@ -96,17 +69,59 @@ pub fn build(platform: &Platform, dry_run: bool) -> Result<PathBuf, Error> {
         return Ok(out);
     }
 
+    write_bundle_zip(&out, &packaging, &manifest, &mcp_bin)?;
+    Ok(out)
+}
+
+fn stamp_manifest(manifest: &mut Value, platform: &Platform, mcp_bin: &std::path::Path) {
+    let Some(obj) = manifest.as_object_mut() else {
+        return;
+    };
+    obj.insert("built_at".into(), json!(chrono_like_now()));
+    let mut server = obj
+        .get("server")
+        .cloned()
+        .unwrap_or_else(|| json!({}))
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let mut env = serde_json::Map::new();
+    env.insert("VD_TRANSPORT".into(), json!(platform.transport));
+    env.insert(
+        "VD_SOCKET".into(),
+        json!(platform.socket.display().to_string()),
+    );
+    if let Some(http) = &platform.http {
+        env.insert("VD_HTTP".into(), json!(http));
+    }
+    server.insert(
+        "mcp_config".into(),
+        json!({
+            "command": mcp_bin.display().to_string(),
+            "args": [],
+            "env": env,
+        }),
+    );
+    obj.insert("server".into(), Value::Object(server));
+}
+
+fn write_bundle_zip(
+    out: &std::path::Path,
+    packaging: &std::path::Path,
+    manifest: &Value,
+    mcp_bin: &std::path::Path,
+) -> Result<(), Error> {
     fs::create_dir_all(paths::bundles_dir()).map_err(|e| Error::Message(e.to_string()))?;
     if out.exists() {
-        fs::remove_file(&out).map_err(|e| Error::Message(e.to_string()))?;
+        fs::remove_file(out).map_err(|e| Error::Message(e.to_string()))?;
     }
 
-    let file = fs::File::create(&out).map_err(|e| Error::Message(e.to_string()))?;
+    let file = fs::File::create(out).map_err(|e| Error::Message(e.to_string()))?;
     let mut zip = ZipWriter::new(file);
     let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
     let manifest_body =
-        serde_json::to_string_pretty(&manifest).map_err(|e| Error::Message(e.to_string()))?;
+        serde_json::to_string_pretty(manifest).map_err(|e| Error::Message(e.to_string()))?;
     zip.start_file("manifest.json", opts)
         .map_err(|e| Error::Message(e.to_string()))?;
     zip.write_all(manifest_body.as_bytes())
@@ -140,7 +155,7 @@ pub fn build(platform: &Platform, dry_run: bool) -> Result<PathBuf, Error> {
         .map_err(|e| Error::Message(e.to_string()))?;
 
     zip.finish().map_err(|e| Error::Message(e.to_string()))?;
-    Ok(out)
+    Ok(())
 }
 
 pub fn bundle_installed() -> bool {

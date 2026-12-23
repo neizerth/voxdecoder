@@ -5,9 +5,7 @@ use std::path::PathBuf;
 use super::{CliError, ProgressMode};
 use crate::config;
 use crate::paths;
-use crate::preprocess::{
-    self, load_chain_file, parse_filter_flag, request_from_raw, RawFilter,
-};
+use crate::preprocess::{self, load_chain_file, parse_filter_flag, request_from_raw, RawFilter};
 use crate::status;
 
 #[derive(Debug, Clone)]
@@ -87,9 +85,16 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
         let plan = preprocess::plan(&req)
             .map_err(|e| CliError::with_code(e.exit_code(), e.to_string()))?;
         if args.json {
-            println!("{}", serde_json::to_string_pretty(&plan).unwrap());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&plan)
+                    .map_err(|e| CliError::with_code(1, e.to_string()))?
+            );
         } else {
-            println!("{}", serde_yaml::to_string(&plan).unwrap());
+            println!(
+                "{}",
+                serde_yaml::to_string(&plan).map_err(|e| CliError::with_code(1, e.to_string()))?
+            );
         }
         return Ok(());
     }
@@ -99,7 +104,11 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
         .map_err(|e| CliError::with_code(e.exit_code(), e.to_string()))?;
     status::emit_phase(&progress, "done", 100);
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&result).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&result)
+                .map_err(|e| CliError::with_code(1, e.to_string()))?
+        );
     } else {
         println!("{}", result.output.path.display());
         if let Some(tm) = &result.timemap {

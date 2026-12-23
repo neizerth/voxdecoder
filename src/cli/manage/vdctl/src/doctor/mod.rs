@@ -14,18 +14,21 @@ pub fn run(platform: &Platform, json: bool) -> Result<(), Error> {
         check("Runtime binary", runtime_bin),
         check("MCP binary", mcp_bin),
         check("Runtime reachable", running),
-        check(
-            "Data dir writable",
-            is_writable_dir(&platform.data_dir),
-        ),
+        check("Data dir writable", is_writable_dir(&platform.data_dir)),
     ];
 
     let mut api_version = None;
     let mut runtime_version = None;
     if running {
         if let Ok(info) = client::call(platform, "server.info", None) {
-            api_version = info.get("api_version").and_then(|v| v.as_str()).map(str::to_string);
-            runtime_version = info.get("version").and_then(|v| v.as_str()).map(str::to_string);
+            api_version = info
+                .get("api_version")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            runtime_version = info
+                .get("version")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
             checks.push(check("Runtime API", true));
         } else {
             checks.push(check("Runtime API", false));
@@ -42,7 +45,7 @@ pub fn run(platform: &Platform, json: bool) -> Result<(), Error> {
         "checks": checks,
     });
 
-    crate::output::emit_value(json, value.clone(), |v| {
+    crate::output::emit_value(json, value, |v| {
         println!("Status      {}", v["status"].as_str().unwrap_or(""));
         println!("Mode        {}", platform.mode.as_str());
         println!("CLI         {}", env!("CARGO_PKG_VERSION"));

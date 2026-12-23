@@ -13,4 +13,6 @@ pub mod store;
 pub use manifest::{Manifest, ManifestError};
 pub use resolve::{resolve_docs, ResolveError};
 pub use slug::slugify;
-pub use store::{add, contexts_root, list, remove, show, ContextDetail, ContextError, ContextSummary};
+pub use store::{
+    add, contexts_root, list, remove, show, ContextDetail, ContextError, ContextSummary,
+};

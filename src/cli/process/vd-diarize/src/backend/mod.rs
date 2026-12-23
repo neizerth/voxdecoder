@@ -28,10 +28,7 @@ impl BackendSpec {
     pub fn default_model(&self) -> &str {
         match self.provider.as_str() {
             "stub" => self.model.as_deref().unwrap_or("deterministic-v1"),
-            "pyannote" => self
-                .model
-                .as_deref()
-                .unwrap_or("speaker-diarization-3.1"),
+            "pyannote" => self.model.as_deref().unwrap_or("speaker-diarization-3.1"),
             "nemo" => self.model.as_deref().unwrap_or("sortformer"),
             _ => self.model.as_deref().unwrap_or("default"),
         }
@@ -79,7 +76,9 @@ pub fn resolve_backend(spec: &BackendSpec) -> Result<Box<dyn Backend>, DiarizeEr
         "stub" => Ok(Box::new(StubBackend)),
         "pyannote" => Ok(Box::new(pyannote::PyannoteBackend)),
         "nemo" => Ok(Box::new(nemo::NemoBackend)),
-        other => Err(DiarizeError::Usage(format!("unknown backend provider: {other}"))),
+        other => Err(DiarizeError::Usage(format!(
+            "unknown backend provider: {other}"
+        ))),
     }
 }
 

@@ -11,140 +11,119 @@ pub fn document() -> Value {
             "version": "0.1",
             "description": "HTTP transport for the Runtime API (ADR 0006 / 0007). Semantics match JSON-RPC and gRPC."
         },
-        "paths": {
-            "/live": {
-                "get": {
-                    "tags": ["Operator"],
-                    "summary": "Liveness probe",
-                    "responses": { "200": { "description": "Alive" } }
-                }
+        "paths": paths()
+    })
+}
+
+fn paths() -> Value {
+    let mut paths = serde_json::Map::new();
+    merge_paths(&mut paths, operator_paths());
+    merge_paths(&mut paths, planning_paths());
+    merge_paths(&mut paths, job_paths());
+    Value::Object(paths)
+}
+
+fn merge_paths(dst: &mut serde_json::Map<String, Value>, src: Value) {
+    if let Value::Object(map) = src {
+        dst.extend(map);
+    }
+}
+
+fn operator_get(summary: &str, description: &str) -> Value {
+    json!({
+        "get": {
+            "tags": ["Operator"],
+            "summary": summary,
+            "responses": { "200": { "description": description } }
+        }
+    })
+}
+
+fn operator_paths() -> Value {
+    json!({
+        "/live": operator_get("Liveness probe", "Alive"),
+        "/ready": operator_get("Readiness probe (same payload as /health)", "Ready"),
+        "/health": operator_get("Runtime health (required on every transport)", "Health snapshot"),
+        "/doctor": operator_get("Deep health + server_info", "Doctor report"),
+        "/server_info": operator_get("Runtime discovery including transports", "Server info"),
+        "/openapi.json": operator_get("OpenAPI 3.0 JSON", "OpenAPI document"),
+        "/openapi.yaml": operator_get("OpenAPI 3.0 YAML", "OpenAPI document"),
+        "/docs": operator_get("Minimal API docs landing page", "HTML")
+    })
+}
+
+fn planning_paths() -> Value {
+    json!({
+        "/planning/audio": {
+            "post": {
+                "tags": ["Planning"],
+                "summary": "Plan / submit audio Job",
+                "responses": { "200": { "description": "Job or plan" } }
+            }
+        },
+        "/planning/meeting": {
+            "post": {
+                "tags": ["Planning"],
+                "summary": "Plan / submit meeting Job",
+                "responses": { "200": { "description": "Job or plan" } }
+            }
+        }
+    })
+}
+
+fn job_id_param() -> Value {
+    json!([{
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" }
+    }])
+}
+
+fn job_paths() -> Value {
+    json!({
+        "/jobs": {
+            "get": {
+                "tags": ["Execution"],
+                "summary": "List Jobs",
+                "responses": { "200": { "description": "Job list" } }
             },
-            "/ready": {
-                "get": {
-                    "tags": ["Operator"],
-                    "summary": "Readiness probe (same payload as /health)",
-                    "responses": { "200": { "description": "Ready" } }
-                }
-            },
-            "/health": {
-                "get": {
-                    "tags": ["Operator"],
-                    "summary": "Runtime health (required on every transport)",
-                    "responses": { "200": { "description": "Health snapshot" } }
-                }
-            },
-            "/doctor": {
-                "get": {
-                    "tags": ["Operator"],
-                    "summary": "Deep health + server_info",
-                    "responses": { "200": { "description": "Doctor report" } }
-                }
-            },
-            "/server_info": {
-                "get": {
-                    "tags": ["Operator"],
-                    "summary": "Runtime discovery including transports",
-                    "responses": { "200": { "description": "Server info" } }
-                }
-            },
-            "/openapi.json": {
-                "get": {
-                    "tags": ["Operator"],
-                    "summary": "OpenAPI 3.0 JSON",
-                    "responses": { "200": { "description": "OpenAPI document" } }
-                }
-            },
-            "/openapi.yaml": {
-                "get": {
-                    "tags": ["Operator"],
-                    "summary": "OpenAPI 3.0 YAML",
-                    "responses": { "200": { "description": "OpenAPI document" } }
-                }
-            },
-            "/docs": {
-                "get": {
-                    "tags": ["Operator"],
-                    "summary": "Minimal API docs landing page",
-                    "responses": { "200": { "description": "HTML" } }
-                }
-            },
-            "/planning/audio": {
-                "post": {
-                    "tags": ["Planning"],
-                    "summary": "Plan / submit audio Job",
-                    "responses": { "200": { "description": "Job or plan" } }
-                }
-            },
-            "/planning/meeting": {
-                "post": {
-                    "tags": ["Planning"],
-                    "summary": "Plan / submit meeting Job",
-                    "responses": { "200": { "description": "Job or plan" } }
-                }
-            },
-            "/jobs": {
-                "get": {
-                    "tags": ["Execution"],
-                    "summary": "List Jobs",
-                    "responses": { "200": { "description": "Job list" } }
-                },
-                "post": {
-                    "tags": ["Execution"],
-                    "summary": "Submit Job",
-                    "responses": { "200": { "description": "Submitted Job" } }
-                }
-            },
-            "/jobs/{id}": {
-                "get": {
-                    "tags": ["Execution"],
-                    "summary": "Job status",
-                    "parameters": [{
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "schema": { "type": "string" }
-                    }],
-                    "responses": { "200": { "description": "Job record" } }
-                }
-            },
-            "/jobs/{id}/cancel": {
-                "post": {
-                    "tags": ["Execution"],
-                    "summary": "Cancel Job",
-                    "parameters": [{
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "schema": { "type": "string" }
-                    }],
-                    "responses": { "200": { "description": "Cancelled Job" } }
-                }
-            },
-            "/jobs/{id}/artifacts": {
-                "get": {
-                    "tags": ["Execution"],
-                    "summary": "List Job artifacts",
-                    "parameters": [{
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "schema": { "type": "string" }
-                    }],
-                    "responses": { "200": { "description": "Artifact list" } }
-                }
-            },
-            "/jobs/{id}/events": {
-                "get": {
-                    "tags": ["Events"],
-                    "summary": "Job event stream (SSE)",
-                    "parameters": [{
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "schema": { "type": "string" }
-                    }],
-                    "responses": { "200": { "description": "text/event-stream" } }
-                }
+            "post": {
+                "tags": ["Execution"],
+                "summary": "Submit Job",
+                "responses": { "200": { "description": "Submitted Job" } }
+            }
+        },
+        "/jobs/{id}": {
+            "get": {
+                "tags": ["Execution"],
+                "summary": "Job status",
+                "parameters": job_id_param(),
+                "responses": { "200": { "description": "Job record" } }
+            }
+        },
+        "/jobs/{id}/cancel": {
+            "post": {
+                "tags": ["Execution"],
+                "summary": "Cancel Job",
+                "parameters": job_id_param(),
+                "responses": { "200": { "description": "Cancelled Job" } }
+            }
+        },
+        "/jobs/{id}/artifacts": {
+            "get": {
+                "tags": ["Execution"],
+                "summary": "List Job artifacts",
+                "parameters": job_id_param(),
+                "responses": { "200": { "description": "Artifact list" } }
+            }
+        },
+        "/jobs/{id}/events": {
+            "get": {
+                "tags": ["Events"],
+                "summary": "Job event stream (SSE)",
+                "parameters": job_id_param(),
+                "responses": { "200": { "description": "text/event-stream" } }
             }
         }
     })

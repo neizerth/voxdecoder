@@ -15,15 +15,7 @@ fn shorthand_inserts_run() {
 
 #[test]
 fn dry_run_json_ok() {
-    let cmd = parse_args([
-        "vd-diarize",
-        "run",
-        "-i",
-        "a.wav",
-        "--dry-run",
-        "--json",
-    ])
-    .unwrap();
+    let cmd = parse_args(["vd-diarize", "run", "-i", "a.wav", "--dry-run", "--json"]).unwrap();
     match cmd {
         Command::Run(args) => {
             assert!(args.dry_run);

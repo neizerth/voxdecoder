@@ -20,11 +20,7 @@ pub fn emit_filter(
 ) {
     let phase = format!("preprocess:{operation}");
     // Map this filter's local 0–100 into the overall 10–95 window across the chain.
-    let span = if filter_total == 0 {
-        85
-    } else {
-        85 / filter_total
-    };
+    let span = 85u32.checked_div(filter_total).unwrap_or(85);
     let base = 10 + filter_index.saturating_sub(1).saturating_mul(span);
     let overall = (base + (u32::from(local_pct) * span) / 100).min(95) as u8;
     progress.emit(&ProgressEvent::phase_span(

@@ -187,7 +187,11 @@ fn validate_run(cli: RunCli) -> Result<RunArgs, CliError> {
     Ok(RunArgs {
         input: cli.input.clone(),
         output: cli.output.unwrap_or_else(|| {
-            let start = cli.input.first().map(PathBuf::as_path).unwrap_or_else(|| Path::new("."));
+            let start = cli
+                .input
+                .first()
+                .map(PathBuf::as_path)
+                .unwrap_or_else(|| Path::new("."));
             vd_artifact::paths::project_dir(start)
         }),
         ocr: cli.ocr,

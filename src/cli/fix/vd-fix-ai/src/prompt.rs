@@ -1,12 +1,16 @@
-//! Prompt construction — ADR 0011 Optional strategies + baseline hygiene the
-//! generative pass must also apply (noise / casing / light grammar), because
-//! deterministic Tier 0 often leaves residue on meeting merges.
+//! Prompt construction for the generative polish pass.
+//!
+//! ADR 0011 Optional strategies + baseline hygiene the generative pass must
+//! also apply (noise / casing / light grammar), because deterministic Tier 0
+//! often leaves residue on meeting merges.
 
 use std::fmt;
 
-/// The two opt-in strategies ADR 0011 defines under "Optional strategies" —
-/// disabled by default there, and disabled by default here too (`Strategy::all()`
-/// is never the default selection; callers must name at least one).
+/// The two opt-in strategies ADR 0011 defines under "Optional strategies".
+///
+/// Disabled by default there, and disabled by default here too
+/// (`Strategy::all()` is never the default selection; callers must name at
+/// least one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Strategy {
     /// "Make spoken language more natural" — may lightly simplify conversational
@@ -117,11 +121,13 @@ Hard output contract:
 
 The transcript must remain a transcript.";
 
-/// Build the full prompt for one style-polish pass. `strategies` must be
-/// non-empty (ADR 0011: "select at least one ... or Skip for none" — Skip means
-/// this tool isn't invoked at all, not an empty-strategy call). `glossary`
-/// is attached only when the caller has real project materials (`--materials`,
-/// ADR 0021) — omit the section entirely rather than sending an empty one.
+/// Build the full prompt for one style-polish pass.
+///
+/// `strategies` must be non-empty (ADR 0011: "select at least one ... or Skip
+/// for none" — Skip means this tool isn't invoked at all, not an
+/// empty-strategy call). `glossary` is attached only when the caller has
+/// real project materials (`--materials`, ADR 0021) — omit the section
+/// entirely rather than sending an empty one.
 pub fn build(strategies: &[Strategy], transcript: &str, glossary: Option<&str>) -> String {
     let mut instructions = String::new();
     for s in strategies {
@@ -157,7 +163,10 @@ mod tests {
     #[test]
     fn parse_roundtrips_both_strategies() {
         assert_eq!(Strategy::parse("make-natural"), Some(Strategy::MakeNatural));
-        assert_eq!(Strategy::parse("remove-fillers"), Some(Strategy::RemoveFillers));
+        assert_eq!(
+            Strategy::parse("remove-fillers"),
+            Some(Strategy::RemoveFillers)
+        );
         assert_eq!(Strategy::parse("bogus"), None);
     }
 
@@ -185,7 +194,11 @@ mod tests {
     #[test]
     fn build_embeds_the_transcript_verbatim() {
         let transcript = "**Игорь**\nПривет, как дела?";
-        let prompt = build(&[Strategy::MakeNatural, Strategy::RemoveFillers], transcript, None);
+        let prompt = build(
+            &[Strategy::MakeNatural, Strategy::RemoveFillers],
+            transcript,
+            None,
+        );
         assert!(prompt.contains(transcript));
         assert!(prompt.contains("--- TRANSCRIPT START ---"));
         assert!(prompt.contains("--- TRANSCRIPT END ---"));

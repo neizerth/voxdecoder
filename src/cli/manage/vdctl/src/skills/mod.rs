@@ -132,12 +132,7 @@ pub fn discover(platform: &Platform) -> DiscoverReport {
         match load_skill(&id, &dir, &skill_md) {
             Ok(skill) => {
                 if !skill.valid {
-                    diagnostics.extend(
-                        skill
-                            .diagnostics
-                            .iter()
-                            .map(|d| format!("{id}: {d}")),
-                    );
+                    diagnostics.extend(skill.diagnostics.iter().map(|d| format!("{id}: {d}")));
                 }
                 skills.push(skill);
             }
@@ -212,48 +207,11 @@ fn has_contract_part(body: &str, part: &str) -> bool {
     let want = part.to_ascii_lowercase();
     body.lines().any(|line| {
         let raw = line.trim();
-        let t = raw
-            .trim_start_matches('#')
-            .trim()
-            .trim_matches('*')
-            .trim();
+        let t = raw.trim_start_matches('#').trim().trim_matches('*').trim();
         t.eq_ignore_ascii_case(part)
             || t.to_ascii_lowercase() == want
             || t.to_ascii_lowercase().starts_with(&format!("{want} "))
     })
-}
-
-#[cfg(test)]
-mod contract_tests {
-    use super::{validate_runtime_contract, RUNTIME_CONTRACT_PARTS};
-
-    #[test]
-    fn accepts_full_contract() {
-        let body = r#"
-# Demo
-## Runtime Contract
-### Execution
-- x
-### Progress
-- y
-### Results
-- z
-### Cancellation
-- c
-### Failures
-- f
-### Recovery
-- r
-"#;
-        assert!(validate_runtime_contract(body).is_empty());
-    }
-
-    #[test]
-    fn rejects_missing_parts() {
-        let body = "## Runtime Contract\n### Execution\n";
-        let diags = validate_runtime_contract(body);
-        assert!(diags.len() >= RUNTIME_CONTRACT_PARTS.len() - 1);
-    }
 }
 
 fn parse_title_and_blurb(body: &str) -> (Option<String>, String) {
@@ -573,11 +531,7 @@ pub fn link_skill_to_app(
     let dest = dest_root.join(&skill.id);
 
     if dry_run {
-        eprintln!(
-            "  [dry-run] would link {} → {}",
-            skill.id,
-            dest.display()
-        );
+        eprintln!("  [dry-run] would link {} → {}", skill.id, dest.display());
         return Ok(());
     }
 
@@ -664,4 +618,37 @@ pub fn select_skills(
         }
     }
     Ok(skills)
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::{validate_runtime_contract, RUNTIME_CONTRACT_PARTS};
+
+    #[test]
+    fn accepts_full_contract() {
+        let body = r"
+# Demo
+## Runtime Contract
+### Execution
+- x
+### Progress
+- y
+### Results
+- z
+### Cancellation
+- c
+### Failures
+- f
+### Recovery
+- r
+";
+        assert!(validate_runtime_contract(body).is_empty());
+    }
+
+    #[test]
+    fn rejects_missing_parts() {
+        let body = "## Runtime Contract\n### Execution\n";
+        let diags = validate_runtime_contract(body);
+        assert!(diags.len() >= RUNTIME_CONTRACT_PARTS.len() - 1);
+    }
 }

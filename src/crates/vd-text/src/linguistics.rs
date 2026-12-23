@@ -114,7 +114,8 @@ impl Tokenizer {
             return Err(e);
         }
 
-        let output_text = std::fs::read_to_string(&output_file).map_err(LinguisticsError::IoError)?;
+        let output_text =
+            std::fs::read_to_string(&output_file).map_err(LinguisticsError::IoError)?;
         let response: TokenizeResponse = serde_json::from_str(&output_text)?;
         cleanup();
 
@@ -134,7 +135,6 @@ impl Default for Tokenizer {
 
 #[derive(Debug, Deserialize)]
 struct TokenizeResponse {
-    operation: String,
     tokens: Vec<Token>,
     error: Option<String>,
 }
@@ -188,7 +188,8 @@ impl SentenceSplitter {
             return Err(e);
         }
 
-        let output_text = std::fs::read_to_string(&output_file).map_err(LinguisticsError::IoError)?;
+        let output_text =
+            std::fs::read_to_string(&output_file).map_err(LinguisticsError::IoError)?;
         let response: SentenceResponse = serde_json::from_str(&output_text)?;
         cleanup();
 
@@ -208,7 +209,6 @@ impl Default for SentenceSplitter {
 
 #[derive(Debug, Deserialize)]
 struct SentenceResponse {
-    operation: String,
     sentences: Vec<Sentence>,
     error: Option<String>,
 }
@@ -262,7 +262,8 @@ impl Morphology {
             return Err(e);
         }
 
-        let output_text = std::fs::read_to_string(&output_file).map_err(LinguisticsError::IoError)?;
+        let output_text =
+            std::fs::read_to_string(&output_file).map_err(LinguisticsError::IoError)?;
         let response: MorphResponse = serde_json::from_str(&output_text)?;
         cleanup();
 
@@ -282,7 +283,6 @@ impl Default for Morphology {
 
 #[derive(Debug, Deserialize)]
 struct MorphResponse {
-    operation: String,
     analyses: Vec<Morph>,
     error: Option<String>,
 }
@@ -300,7 +300,7 @@ fn unique_id() -> String {
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_nanos();
     let pid = std::process::id();
     let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -361,13 +361,20 @@ mod tests {
             .filter_map(|e| e.ok().map(|e| e.file_name()))
             .filter(|n| n.to_string_lossy().starts_with("vd-text-tokenize-"))
             .collect();
-        assert_eq!(before, after, "input temp file must be cleaned up on sidecar failure");
+        assert_eq!(
+            before, after,
+            "input temp file must be cleaned up on sidecar failure"
+        );
     }
 
     #[test]
     fn unique_id_does_not_collide_across_rapid_calls() {
         let ids: std::collections::HashSet<_> = (0..1000).map(|_| unique_id()).collect();
-        assert_eq!(ids.len(), 1000, "monotonic counter must break same-tick collisions");
+        assert_eq!(
+            ids.len(),
+            1000,
+            "monotonic counter must break same-tick collisions"
+        );
     }
 
     #[test]

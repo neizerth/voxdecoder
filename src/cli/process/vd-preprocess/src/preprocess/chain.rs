@@ -29,11 +29,9 @@ pub fn load_chain_file(path: &Path) -> Result<ChainFile, PreprocessError> {
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
     {
-        serde_json::from_str(&text)
-            .map_err(|e| PreprocessError::Usage(format!("chain json: {e}")))
+        serde_json::from_str(&text).map_err(|e| PreprocessError::Usage(format!("chain json: {e}")))
     } else {
-        serde_yaml::from_str(&text)
-            .map_err(|e| PreprocessError::Usage(format!("chain yaml: {e}")))
+        serde_yaml::from_str(&text).map_err(|e| PreprocessError::Usage(format!("chain yaml: {e}")))
     }
 }
 

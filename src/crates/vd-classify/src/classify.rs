@@ -41,6 +41,7 @@ pub fn classify_inputs(paths: &[PathBuf]) -> Vec<ClassifiedInput> {
 }
 
 /// Split `paths` into `(media, non_media)` by extension ([`crate::is_media_file`]).
+///
 /// `non_media` is what a caller (the `classify_meeting_inputs` MCP tool, `vd-meeting
 /// --interactive`) should route to `role: context` / `docs` instead of feeding into
 /// [`classify_inputs`] — attaching a PDF/DOCX/glossary alongside audio tracks must never
@@ -58,13 +59,10 @@ fn classify_one(path: &Path) -> Option<ClassifiedInput> {
         Role::Participant
     };
     let (gender, gender_guessed) = if role == Role::Participant {
-        match infer_gender(&name) {
-            Some(g) => (Some(g), false),
-            None => match guess_gender_by_suffix(&name) {
-                Some(g) => (Some(g), true),
-                None => (None, false),
-            },
-        }
+        infer_gender(&name).map_or_else(
+            || guess_gender_by_suffix(&name).map_or((None, false), |g| (Some(g), true)),
+            |g| (Some(g), false),
+        )
     } else {
         (None, false)
     };
@@ -149,7 +147,11 @@ mod tests {
             PathBuf::from("glossary.docx"),
         ];
         let out = classify_inputs(&paths);
-        assert_eq!(out.len(), 2, "only the two media files should be classified");
+        assert_eq!(
+            out.len(),
+            2,
+            "only the two media files should be classified"
+        );
         assert!(out.iter().all(|c| c.path.extension().unwrap() == "wav"));
     }
 
@@ -163,7 +165,10 @@ mod tests {
             PathBuf::from("notes.md"),
         ];
         let (media, non_media) = partition_media(&paths);
-        assert_eq!(media, vec![PathBuf::from("meeting_mix.wav"), PathBuf::from("Игорь.wav")]);
+        assert_eq!(
+            media,
+            vec![PathBuf::from("meeting_mix.wav"), PathBuf::from("Игорь.wav")]
+        );
         assert_eq!(
             non_media,
             vec![

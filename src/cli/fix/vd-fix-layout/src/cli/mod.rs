@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 use clap::{builder::PossibleValuesParser, Parser, Subcommand, ValueEnum};
 
-pub use crate::progress::ProgressMode;
 use crate::config::parse_layout_language;
+pub use crate::progress::ProgressMode;
 use crate::types::ParagraphDensity;
 
 pub use run::RunArgs;
@@ -318,7 +318,9 @@ fn validate_run(cli: RunCli) -> Result<RunArgs, CliError> {
         return Err(CliError::usage("--json requires --dry-run"));
     }
     if cli.timemap.is_some() && cli.no_timemap {
-        return Err(CliError::usage("--timemap and --no-timemap are mutually exclusive"));
+        return Err(CliError::usage(
+            "--timemap and --no-timemap are mutually exclusive",
+        ));
     }
     let language = cli
         .language

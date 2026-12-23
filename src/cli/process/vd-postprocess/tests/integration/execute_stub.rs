@@ -4,9 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use tempfile::TempDir;
-use vd_postprocess::{
-    execute, plan, ArtifactBinding, PostprocessRequest, RunnerSpec,
-};
+use vd_postprocess::{execute, plan, ArtifactBinding, PostprocessRequest, RunnerSpec};
 
 #[test]
 fn stub_writes_outputs() {

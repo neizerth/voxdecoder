@@ -184,10 +184,7 @@ fn pair_similarity(a: &str, b: &str) -> f64 {
 }
 
 fn longest_common_prefix_bytes(a: &str, b: &str) -> usize {
-    a.bytes()
-        .zip(b.bytes())
-        .take_while(|(x, y)| x == y)
-        .count()
+    a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()
 }
 
 fn order_pair(

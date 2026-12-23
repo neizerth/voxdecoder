@@ -43,11 +43,7 @@ fn without_dictionary_leaves_asr_mishears() {
 fn dictionary_file_repairs_asr_mishear() {
     let dir = TempDir::new().unwrap();
     let dict = dir.path().join("asr.yml");
-    fs::write(
-        &dict,
-        "canonical: гитхаб\nvariants:\n  - гитхап\n",
-    )
-    .unwrap();
+    fs::write(&dict, "canonical: гитхаб\nvariants:\n  - гитхап\n").unwrap();
     let fixer = AsrFixer::load(AsrLoadOptions {
         language: Language::Ru,
         context_paths: vec![],

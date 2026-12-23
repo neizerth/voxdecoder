@@ -69,8 +69,10 @@ fn http_get(addr: &str, path: &str) -> (u16, String) {
 #[test]
 fn http_transport_health_openapi_and_job_status() {
     let dir = TempDir::new().unwrap();
-    let mut cfg = ServerConfig::default();
-    cfg.workers = 1;
+    let cfg = ServerConfig {
+        workers: 1,
+        ..ServerConfig::default()
+    };
     let engine = Engine::start(dir.path().to_path_buf(), cfg).unwrap();
     engine.set_transports(TransportStatus {
         http: Some(TransportEndpoint::on("http://127.0.0.1:0")),

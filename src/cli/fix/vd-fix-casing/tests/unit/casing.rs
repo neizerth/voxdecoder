@@ -7,16 +7,16 @@ use vd_fix_casing::casing::{CasingFixer, CasingLoadOptions};
 use vd_fix_casing::models;
 use vd_fix_casing::types::{FixOptions, Language};
 
+#[cfg(test)]
 fn fixer(lang: Language) -> (TempDir, CasingFixer) {
-    let dir = TempDir::new().unwrap();
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("tempdir: {e}"));
     let fixer = CasingFixer::load(CasingLoadOptions {
         language: lang,
         models_dir: dir.path().to_path_buf(),
     })
-    .unwrap();
+    .unwrap_or_else(|e| panic!("casing load: {e}"));
     (dir, fixer)
 }
-
 #[test]
 fn works_without_installed_pack() {
     let dir = TempDir::new().unwrap();
@@ -78,10 +78,7 @@ fn does_not_add_period_when_present() {
     let input = "Баня очень похожа на сауну, но имеет свои особенности. Каждый турист должен сходить в баню.";
     let result = fixer.fix(input, FixOptions::default()).unwrap();
     assert!(!result.text.contains(".."));
-    assert_eq!(
-        result.text.matches('.').count(),
-        input.matches('.').count()
-    );
+    assert_eq!(result.text.matches('.').count(), input.matches('.').count());
 }
 
 #[test]

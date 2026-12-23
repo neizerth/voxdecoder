@@ -2,12 +2,10 @@
 
 use std::path::PathBuf;
 
+use super::run_assemble::assemble_request;
 use super::{CliError, ProgressMode};
 use crate::config;
-use crate::model::{
-    BuildOptions, DiarizationEnabled, InputRole, InputSource, MeetingModel, MeetingOutput,
-    MeetingRequest,
-};
+use crate::model::{BuildOptions, DiarizationEnabled, InputSource, MeetingRequest};
 use crate::paths;
 use crate::planner::{require_paths, MeetingPlanner};
 use crate::status;
@@ -54,13 +52,14 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
     // Interactive wizard: classify files, confirm with user
     if args.interactive && !args.dry_run {
         let wd = request.working_dir.as_deref();
-        let (wizard_inputs, wizard_context) = crate::interactive::show_wizard(wd)
-            .map_err(CliError::usage)?;
+        let (wizard_inputs, wizard_context) =
+            crate::interactive::show_wizard(wd).map_err(CliError::usage)?;
         if !wizard_inputs.is_empty() {
             request.inputs.extend(wizard_inputs);
         }
         if let Some(ctx) = wizard_context {
-            if request.inputs
+            if request
+                .inputs
                 .iter()
                 .all(|i| i.role != crate::model::InputRole::Context)
             {
@@ -97,11 +96,7 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
     let job = planned.job;
 
     if args.dry_run {
-        if args.json {
-            println!("{}", serde_json::to_string_pretty(&job).unwrap());
-        } else {
-            println!("{}", serde_yaml::to_string(&job).unwrap());
-        }
+        print_job(&job, args.json)?;
         return Ok(());
     }
 
@@ -112,104 +107,19 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
     Ok(())
 }
 
-fn assemble_request(args: &RunArgs) -> Result<(MeetingRequest, Option<BuildOptions>), CliError> {
-    let mut request = MeetingRequest {
-        working_dir: args.working_dir.clone(),
-        inputs: Vec::new(),
-        meeting: MeetingModel::default(),
-        output: MeetingOutput::default(),
-    };
-    let mut build = None;
-
-    if let Some(path) = &args.meeting_file {
-        let (doc_req, doc_build) =
-            crate::model::load_meeting_file(path).map_err(CliError::usage)?;
-        request = doc_req;
-        build = doc_build;
-        if request.working_dir.is_none() {
-            request.working_dir.clone_from(&args.working_dir);
-        }
+fn print_job(job: &vd_pipeline::Job, json: bool) -> Result<(), CliError> {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(job).map_err(|e| CliError::with_code(1, e.to_string()))?
+        );
+    } else {
+        println!(
+            "{}",
+            serde_yaml::to_string(job).map_err(|e| CliError::with_code(1, e.to_string()))?
+        );
     }
-
-    for spec in &args.inputs {
-        request.inputs.push(parse_input_spec(spec)?);
-    }
-    if let Some(ctx) = &args.context {
-        request.inputs.push(InputSource {
-            role: InputRole::Context,
-            path: ctx.clone(),
-            url: None,
-            participant: None,
-            purposes: Vec::new(),
-            subtitles: None,
-            provider: None,
-        });
-    }
-    if let Some(dir) = &args.output_dir {
-        request.output.dir = Some(dir.clone());
-    }
-    if request.inputs.is_empty() {
-        return Err(CliError::usage("no inputs after assembling request"));
-    }
-    Ok((request, build))
-}
-
-fn parse_input_spec(spec: &str) -> Result<InputSource, CliError> {
-    let mut role = None;
-    let mut path = None;
-    let mut url = None;
-    let mut participant = None;
-    let mut purposes = Vec::new();
-    let mut subtitles = None;
-    for part in spec.split(',') {
-        let (k, v) = part
-            .split_once('=')
-            .ok_or_else(|| CliError::usage(format!("bad --input fragment: {part}")))?;
-        match k.trim() {
-            "role" => {
-                role = Some(
-                    InputRole::parse(v.trim())
-                        .ok_or_else(|| CliError::usage(format!("unknown role: {v}")))?,
-                );
-            }
-            "path" => path = Some(PathBuf::from(v.trim())),
-            "url" => url = Some(v.trim().to_string()),
-            "participant" => participant = Some(v.trim().to_string()),
-            "subtitles" => subtitles = Some(v.trim().to_string()),
-            "purposes" => {
-                for p in v.split('|') {
-                    let p = p.trim();
-                    if p.is_empty() {
-                        continue;
-                    }
-                    purposes.push(crate::model::InputPurpose::parse(p).ok_or_else(|| {
-                        CliError::usage(format!(
-                            "unknown purpose: {p} (expected transcript|timeline)"
-                        ))
-                    })?);
-                }
-            }
-            other => {
-                return Err(CliError::usage(format!("unknown --input key: {other}")));
-            }
-        }
-    }
-    let path = path.unwrap_or_default();
-    if path.as_os_str().is_empty() && url.is_none() {
-        return Err(CliError::usage("--input needs path=… or url=…"));
-    }
-    if !path.as_os_str().is_empty() && url.is_some() {
-        return Err(CliError::usage("--input must not set both path and url"));
-    }
-    Ok(InputSource {
-        role: role.ok_or_else(|| CliError::usage("--input needs role=…"))?,
-        path,
-        url,
-        participant,
-        purposes,
-        subtitles,
-        provider: None,
-    })
+    Ok(())
 }
 
 fn apply_config_defaults(request: &mut MeetingRequest, cfg: &config::FileConfig) {

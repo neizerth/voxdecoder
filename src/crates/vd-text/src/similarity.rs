@@ -104,7 +104,10 @@ mod tests {
         let b = "продукта зависят я с тобой согласен это круто когда есть девопсы которые могут всем рулить потому что ну типа ты можешь быть супер спецом во всех областях но ты будешь терять чисто вот в глубине ну вот вот я как раз об этом и хотел донести ну и отсюда";
         let lev = similarity_ratio(a, b);
         let near = asr_near_duplicate_ratio(a, b);
-        assert!(lev < 0.80, "lev alone should stay below old threshold, got {lev}");
+        assert!(
+            lev < 0.80,
+            "lev alone should stay below old threshold, got {lev}"
+        );
         assert!(
             near >= 0.80,
             "combined near-dup must catch ASR bleed, got {near}"

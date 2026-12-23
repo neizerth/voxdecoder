@@ -37,9 +37,7 @@ pub fn diarize(
     if timeline.overlaps.is_empty() {
         timeline.overlaps = crate::overlaps::derive_overlaps(&timeline.segments);
     }
-    timeline
-        .validate()
-        .map_err(DiarizeError::Other)?;
+    timeline.validate().map_err(DiarizeError::Other)?;
 
     let output = req
         .output
@@ -54,14 +52,8 @@ pub fn diarize(
     }
 
     progress.emit(&ProgressEvent::phase("writing", 90));
-    timeline
-        .write_json(&output)
-        .map_err(DiarizeError::Other)?;
+    timeline.write_json(&output).map_err(DiarizeError::Other)?;
 
-    status::emit_done(
-        &progress,
-        &output,
-        started.elapsed().as_secs_f64(),
-    );
+    status::emit_done(&progress, &output, started.elapsed().as_secs_f64());
     Ok(DiarizeOutcome { timeline, output })
 }

@@ -1,7 +1,8 @@
-//! Cloud postprocess provider registry (ADR 0022). Moved to the standalone
-//! `vd-providers` crate so lighter callers (`vdctl`, `vd-fix-ai`) can read/
-//! write `voxdecoder.config.json` without this crate's HTTP dependencies —
-//! re-exported here so existing call sites are unaffected.
+//! Cloud postprocess provider registry (ADR 0022).
+//!
+//! Moved to the standalone `vd-providers` crate so lighter callers (`vdctl`,
+//! `vd-fix-ai`) can read/write `voxdecoder.config.json` without this crate's
+//! HTTP dependencies — re-exported here so existing call sites are unaffected.
 
 pub use vd_providers::{
     canonicalize_fix_ai_backend, canonicalize_provider_type, env_var_name, get_field,

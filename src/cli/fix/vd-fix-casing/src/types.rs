@@ -1,8 +1,6 @@
 //! Domain types — re-export shared crates + casing-local resolved config.
 
-pub use vd_artifact::{
-    ArtifactType, FixOptions, FixResult, Language, SpanId, TextSpan,
-};
+pub use vd_artifact::{ArtifactType, FixOptions, FixResult, Language, SpanId, TextSpan};
 pub use vd_progress::ProgressFormat;
 
 /// Resolved settings after CLI > config > default merge (casing-specific).

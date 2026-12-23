@@ -5,6 +5,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 run_all() {
+  "$root/scripts/test-lint-metrics.sh"
   "$root/scripts/test-catalog.sh"
   "$root/scripts/test-install.sh"
   "$root/scripts/test-install-windows.sh"

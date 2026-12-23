@@ -1,23 +1,22 @@
-//! Cloud postprocess execution (ADR 0022 layer 4): run a `PromptPlan`
-//! (discovered by [`crate::prompts::discover_prompts`]) against real
-//! providers, writing the chain's final result and each parallel result into
-//! `out/` (Decision 11) — never touching the deterministic transcript.
+//! Cloud postprocess execution (ADR 0022 layer 4).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::config::providers::{load_providers, resolve_api_key, ProvidersFile};
 use crate::postprocess::recipe::RecipeOutput;
-use crate::postprocess::{resolve_runner_with_credential, PostprocessError, RunnerInvoke, RunnerSpec};
+use crate::postprocess::{
+    resolve_runner_with_credential, PostprocessError, RunnerInvoke, RunnerSpec,
+};
 use crate::prompts::{discover_prompts, PromptError, PromptFile};
 
 impl From<PromptError> for PostprocessError {
     fn from(e: PromptError) -> Self {
-        PostprocessError::Usage(e.to_string())
+        Self::Usage(e.to_string())
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudRunOutcome {
     /// Final chained result, written to `out/{stem}.ai.md` (ADR 0023
     /// Decision 1: consistent `.ai.md` naming for any AI-touched final,
@@ -28,11 +27,13 @@ pub struct CloudRunOutcome {
     pub parallel_outputs: Vec<PathBuf>,
 }
 
-/// Discover `prompts_dir`, run its chain (Decision 10: each step sees only
-/// the previous step's output) and its parallel steps (Decision 9: each
-/// against the raw transcript, independently), write results to `out/`
-/// (Decision 11). No-op (empty outcome) when `prompts_dir` has no prompt
-/// files — callers should treat that as "nothing to do," not an error.
+/// Discover `prompts_dir`, run its chain and parallel steps, write results.
+///
+/// Chain steps see only the previous step's output (Decision 10). Parallel
+/// steps each run against the raw transcript, independently (Decision 9).
+/// Results go to `out/` (Decision 11). No-op (empty outcome) when
+/// `prompts_dir` has no prompt files — callers should treat that as
+/// "nothing to do," not an error.
 pub fn run_cloud_postprocess(
     transcript_path: &Path,
     prompts_dir: &Path,
@@ -40,7 +41,10 @@ pub fn run_cloud_postprocess(
 ) -> Result<CloudRunOutcome, PostprocessError> {
     let plan = discover_prompts(prompts_dir)?;
     if plan.chain.is_empty() && plan.parallel.is_empty() {
-        return Ok(CloudRunOutcome { chain_output: None, parallel_outputs: Vec::new() });
+        return Ok(CloudRunOutcome {
+            chain_output: None,
+            parallel_outputs: Vec::new(),
+        });
     }
 
     let providers = load_providers(project_root).map_err(PostprocessError::Other)?;
@@ -54,7 +58,10 @@ fn run_with_providers(
 ) -> Result<CloudRunOutcome, PostprocessError> {
     let plan = discover_prompts(prompts_dir)?;
     if plan.chain.is_empty() && plan.parallel.is_empty() {
-        return Ok(CloudRunOutcome { chain_output: None, parallel_outputs: Vec::new() });
+        return Ok(CloudRunOutcome {
+            chain_output: None,
+            parallel_outputs: Vec::new(),
+        });
     }
 
     let transcript_text = std::fs::read_to_string(transcript_path)
@@ -62,22 +69,30 @@ fn run_with_providers(
     let work_dir = vd_artifact::paths::work_dir_for_input(transcript_path);
     std::fs::create_dir_all(&work_dir)
         .map_err(|e| PostprocessError::Other(format!("mkdir {}: {e}", work_dir.display())))?;
-
-    let mut chain_output = None;
-    if !plan.chain.is_empty() {
-        let mut current = transcript_text.clone();
+    let mut transcript_text = transcript_text;
+    let chain_output = if plan.chain.is_empty() {
+        None
+    } else {
+        let mut current = if plan.parallel.is_empty() {
+            std::mem::take(&mut transcript_text)
+        } else {
+            transcript_text.clone()
+        };
         for step in &plan.chain {
             current = run_one_step(step, &current, providers, &work_dir)?;
         }
         let out_dir = vd_artifact::paths::out_dir_for_input(transcript_path);
         std::fs::create_dir_all(&out_dir)
             .map_err(|e| PostprocessError::Other(format!("mkdir {}: {e}", out_dir.display())))?;
-        let stem = transcript_path.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
+        let stem = transcript_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("out");
         let final_path = out_dir.join(format!("{stem}.ai.md"));
         std::fs::write(&final_path, &current)
             .map_err(|e| PostprocessError::Other(format!("write {}: {e}", final_path.display())))?;
-        chain_output = Some(final_path);
-    }
+        Some(final_path)
+    };
 
     let mut parallel_outputs = Vec::new();
     if !plan.parallel.is_empty() {
@@ -94,7 +109,10 @@ fn run_with_providers(
         }
     }
 
-    Ok(CloudRunOutcome { chain_output, parallel_outputs })
+    Ok(CloudRunOutcome {
+        chain_output,
+        parallel_outputs,
+    })
 }
 
 fn scratch_path(work_dir: &Path, step: &PromptFile) -> PathBuf {
@@ -102,7 +120,10 @@ fn scratch_path(work_dir: &Path, step: &PromptFile) -> PathBuf {
         .order
         .map(|n| n.to_string())
         .unwrap_or_else(|| step.name.clone());
-    work_dir.join(format!("prompt-step.{tag}.{}.{}.md", step.provider_type, step.credential_label))
+    work_dir.join(format!(
+        "prompt-step.{tag}.{}.{}.md",
+        step.provider_type, step.credential_label
+    ))
 }
 
 fn run_one_step(
@@ -121,8 +142,8 @@ fn run_one_step(
 
     let mut spec = RunnerSpec::with_type(step.provider_type.clone());
     if let Some(cfg) = providers.providers.get(&step.provider_type) {
-        spec.model = cfg.model.clone();
-        spec.url = cfg.url.clone();
+        spec.model.clone_from(&cfg.model);
+        spec.url.clone_from(&cfg.url);
     }
     let api_key = resolve_api_key(providers, &step.provider_type, &step.credential_label);
     let runner = resolve_runner_with_credential(&spec, api_key.as_deref())?;
@@ -167,7 +188,13 @@ mod tests {
         write(&transcript, "raw transcript");
         let prompts = dir.path().join("prompts");
         let outcome = run_cloud_postprocess(&transcript, &prompts, None).unwrap();
-        assert_eq!(outcome, CloudRunOutcome { chain_output: None, parallel_outputs: Vec::new() });
+        assert_eq!(
+            outcome,
+            CloudRunOutcome {
+                chain_output: None,
+                parallel_outputs: Vec::new()
+            }
+        );
     }
 
     #[test]

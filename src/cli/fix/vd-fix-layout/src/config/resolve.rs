@@ -9,9 +9,7 @@ use crate::layout::language::{detect_language, resolve_language};
 use crate::layout::timemap::{bind_timemap, BoundTimeMap};
 use crate::models;
 use crate::output::{resolve_output_path, OutputPathError, OutputPathRequest, OutputPaths};
-use crate::types::{
-    ArtifactType, Language, ParagraphDensity, ProgressFormat, TimeMapSource,
-};
+use crate::types::{ArtifactType, Language, ParagraphDensity, ProgressFormat, TimeMapSource};
 
 #[derive(Debug, Clone)]
 pub struct RunOverrides {
@@ -135,7 +133,11 @@ pub fn resolve_run(
         }
     };
 
-    let language = resolve_language(language_requested, sample_text, file.language.or(Some(d.language)));
+    let language = resolve_language(
+        language_requested,
+        sample_text,
+        file.language.or(Some(d.language)),
+    );
     // If still Auto somehow, fall back via detect then ru.
     let language = match language {
         Language::Auto => detect_language(sample_text).unwrap_or(Language::Ru),

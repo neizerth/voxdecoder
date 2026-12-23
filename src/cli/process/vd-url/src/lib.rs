@@ -10,8 +10,8 @@ pub mod paths;
 pub mod provider;
 
 pub use import::{
-    detect_provider, parse_url_ok, resolve, validate_request, ImportError, ImportResult, ProviderId,
-    SubtitlePolicy, UrlImportRequest,
+    detect_provider, parse_url_ok, resolve, validate_request, ImportError, ImportResult,
+    ProviderId, SubtitlePolicy, UrlImportRequest,
 };
 pub use provider::{catalog_lines, doctor_report, MediaProvider};
 

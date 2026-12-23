@@ -331,7 +331,7 @@ pub fn load_adapters() -> AdaptersFile {
 }
 
 pub fn builtin_adapters() -> AdaptersFile {
-    toml::from_str(BUILTIN_ADAPTERS).expect("built-in agents/adapters.toml must parse")
+    toml::from_str(BUILTIN_ADAPTERS).unwrap_or_else(|_| std::process::exit(1))
 }
 
 fn effective_markers(file: &AdaptersFile) -> Vec<String> {
@@ -461,7 +461,10 @@ fn which(name: &str) -> Option<PathBuf> {
 }
 
 pub fn print_agents_human(agents: &[Agent]) {
-    let desktop: Vec<_> = agents.iter().filter(|a| a.kind == AppKind::Desktop).collect();
+    let desktop: Vec<_> = agents
+        .iter()
+        .filter(|a| a.kind == AppKind::Desktop)
+        .collect();
     let cli: Vec<_> = agents.iter().filter(|a| a.kind == AppKind::Cli).collect();
     let other: Vec<_> = agents
         .iter()
@@ -524,16 +527,12 @@ pub fn filter_installed_adapters(apps: Option<&[String]>) -> Result<Vec<AgentAda
         .collect();
 
     if let Some(apps) = apps {
-        let wanted: std::collections::HashSet<_> = apps
-            .iter()
-            .map(|s| resolve_app_alias(s))
-            .collect();
+        let wanted: std::collections::HashSet<_> =
+            apps.iter().map(|s| resolve_app_alias(s)).collect();
         selected.retain(|a| wanted.contains(&a.id.to_ascii_lowercase()));
         for id in &wanted {
             if !selected.iter().any(|a| a.id.eq_ignore_ascii_case(id)) {
-                return Err(Error::Usage(format!(
-                    "unknown or not installed app: {id}"
-                )));
+                return Err(Error::Usage(format!("unknown or not installed app: {id}")));
             }
         }
     }

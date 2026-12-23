@@ -206,11 +206,11 @@ fn timeline_hints_from_artifact(artifact: &vd_artifact::Artifact) -> Vec<Timelin
             let start = seg
                 .get("start_sec")
                 .or_else(|| seg.get("start"))
-                .and_then(|v| v.as_f64());
+                .and_then(serde_json::Value::as_f64);
             let end = seg
                 .get("end_sec")
                 .or_else(|| seg.get("end"))
-                .and_then(|v| v.as_f64());
+                .and_then(serde_json::Value::as_f64);
             let speaker = seg
                 .get("speaker")
                 .or_else(|| seg.get("id"))
@@ -226,8 +226,8 @@ fn timeline_hints_from_artifact(artifact: &vd_artifact::Artifact) -> Vec<Timelin
     }
     if let Some(segments) = timeline.get("segments").and_then(|v| v.as_array()) {
         for seg in segments {
-            let start = seg.get("start").and_then(|v| v.as_f64());
-            let end = seg.get("end").and_then(|v| v.as_f64());
+            let start = seg.get("start").and_then(serde_json::Value::as_f64);
+            let end = seg.get("end").and_then(serde_json::Value::as_f64);
             let speaker = seg.get("speaker").and_then(|v| v.as_str());
             if let (Some(speaker), Some(start), Some(end)) = (speaker, start, end) {
                 hints.push(TimelineHint {

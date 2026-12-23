@@ -46,22 +46,16 @@ pub fn serve(bind: &str, engine: Engine, stop: Arc<AtomicBool>) -> Result<(), St
     Ok(())
 }
 
-fn handle_connection(
-    stream: TcpStream,
-    engine: &Engine,
-    stop: &AtomicBool,
-) -> Result<(), String> {
-    stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
-        .ok();
-    stream
-        .set_write_timeout(Some(Duration::from_secs(30)))
-        .ok();
+fn handle_connection(stream: TcpStream, engine: &Engine, stop: &AtomicBool) -> Result<(), String> {
+    stream.set_read_timeout(Some(Duration::from_secs(30))).ok();
+    stream.set_write_timeout(Some(Duration::from_secs(30))).ok();
     let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
     let mut writer = stream;
 
     let mut request_line = String::new();
-    let n = reader.read_line(&mut request_line).map_err(|e| e.to_string())?;
+    let n = reader
+        .read_line(&mut request_line)
+        .map_err(|e| e.to_string())?;
     if n == 0 {
         return Ok(());
     }
@@ -82,21 +76,11 @@ fn handle_connection(
     }
     if method == "GET" && path == "/openapi.yaml" {
         let yaml = openapi::yaml()?;
-        return write_raw(
-            &mut writer,
-            200,
-            "application/yaml",
-            yaml.as_bytes(),
-        );
+        return write_raw(&mut writer, 200, "application/yaml", yaml.as_bytes());
     }
     if method == "GET" && path == "/openapi.json" {
         let raw = serde_json::to_string_pretty(&openapi::document()).map_err(|e| e.to_string())?;
-        return write_raw(
-            &mut writer,
-            200,
-            "application/json",
-            raw.as_bytes(),
-        );
+        return write_raw(&mut writer, 200, "application/json", raw.as_bytes());
     }
 
     let (status, payload) = route(engine, &method, &path, body);
@@ -106,7 +90,7 @@ fn handle_connection(
 fn route(engine: &Engine, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
     match (method, path) {
         ("GET", "/live") => (200, json!({"ok": true})),
-        ("GET", "/ready") | ("GET", "/health") => match call(engine, "server.health", None) {
+        ("GET", "/ready" | "/health") => match call(engine, "server.health", None) {
             Ok(v) => (200, v),
             Err((c, e)) => (c, json!({"error": e})),
         },
@@ -129,22 +113,19 @@ fn route(engine: &Engine, method: &str, path: &str, body: Option<Value>) -> (u16
             Ok(v) => (200, v),
             Err((c, e)) => (c, json!({"error": e})),
         },
-        ("POST", p) => {
-            if let Some(id) = job_action_id(p, "cancel") {
-                forward(engine, "job.cancel", Some(json!({"id": id})))
-            } else {
-                (404, json!({"error": "not found"}))
-            }
-        }
-        ("GET", p) => {
-            if let Some(id) = job_action_id(p, "artifacts") {
-                forward(engine, "artifact.list", Some(json!({"id": id})))
-            } else if let Some(id) = job_id_path(p) {
-                forward(engine, "job.status", Some(json!({"id": id})))
-            } else {
-                (404, json!({"error": "not found"}))
-            }
-        }
+        ("POST", p) => job_action_id(p, "cancel").map_or_else(
+            || (404, json!({"error": "not found"})),
+            |id| forward(engine, "job.cancel", Some(json!({"id": id}))),
+        ),
+        ("GET", p) => job_action_id(p, "artifacts").map_or_else(
+            || {
+                job_id_path(p).map_or_else(
+                    || (404, json!({"error": "not found"})),
+                    |id| forward(engine, "job.status", Some(json!({"id": id}))),
+                )
+            },
+            |id| forward(engine, "artifact.list", Some(json!({"id": id}))),
+        ),
         _ => (404, json!({"error": "not found"})),
     }
 }
@@ -234,9 +215,8 @@ fn write_sse_events(
         if stop.load(Ordering::SeqCst) || engine.is_stopped() {
             break;
         }
-        let events = match engine.events(id) {
-            Ok(e) => e,
-            Err(_) => break,
+        let Ok(events) = engine.events(id) else {
+            break;
         };
         while sent < events.len() {
             let ev = &events[sent];
@@ -317,7 +297,7 @@ fn read_body(
     }
     let mut buf = vec![0_u8; len];
     reader.read_exact(&mut buf).map_err(|e| e.to_string())?;
-    if buf.iter().all(|b| b.is_ascii_whitespace()) {
+    if buf.iter().all(u8::is_ascii_whitespace) {
         return Ok(None);
     }
     serde_json::from_slice(&buf)

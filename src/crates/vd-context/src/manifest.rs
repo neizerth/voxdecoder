@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MANIFEST_NAME: &str = "manifest.yml";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Manifest {
     pub name: String,
     #[serde(default)]

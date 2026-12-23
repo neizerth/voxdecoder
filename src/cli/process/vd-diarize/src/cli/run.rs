@@ -75,7 +75,11 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
             "device": req.device,
         });
         if args.json {
-            println!("{}", serde_json::to_string_pretty(&plan).unwrap());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&plan)
+                    .map_err(|e| CliError::with_code(1, e.to_string()))?
+            );
         } else {
             println!(
                 "diarize  input={}  backend={}/{}  output={}",

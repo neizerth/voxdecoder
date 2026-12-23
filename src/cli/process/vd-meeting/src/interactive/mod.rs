@@ -39,18 +39,19 @@ pub fn show_wizard(
 
     // Run the menu loop on stdin/stdout.
     let stdin = io::stdin();
-    let mut stdin_lock = stdin.lock();
     let mut stdout = io::stdout();
 
-    let outcome = vd_pipeline::interactive::run(
-        &mut menu_items,
-        |state| format_label(state.role, &state.name, state.gender, state.gender_guessed),
-        edit_input,
-        &mut stdin_lock,
-        &mut stdout,
-    )
-    .map_err(|e| format!("menu loop error: {}", e))?;
-
+    let outcome = {
+        let mut stdin_lock = stdin.lock();
+        vd_pipeline::interactive::run(
+            &mut menu_items,
+            |state| format_label(state.role, &state.name, state.gender, state.gender_guessed),
+            edit_input,
+            &mut stdin_lock,
+            &mut stdout,
+        )
+        .map_err(|e| format!("menu loop error: {e}"))?
+    };
     if outcome == MenuOutcome::Aborted {
         return Err("wizard aborted by user".into());
     }
@@ -69,13 +70,14 @@ pub fn show_wizard(
         eprint!("Found context folder. Add to inputs? (y/N): ");
         std::io::stderr().flush().ok();
         let mut buf = String::new();
-        stdin_lock.read_line(&mut buf).ok();
+        stdin.lock().read_line(&mut buf).ok();
         if !buf.trim().eq_ignore_ascii_case("y") {
             context_path = None;
         }
     }
 
     let mut inputs = inputs;
+    let mut stdin_lock = stdin.lock();
     for context_dir in prompt_named_context(working_dir, &mut stdin_lock, &mut stdout)? {
         inputs.push(InputSource {
             role: InputRole::Context,
@@ -125,7 +127,9 @@ fn prompt_named_context<R: BufRead, W: Write>(
         Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => return Ok(Vec::new()),
         Err(vd_cli::ChooseError::Invalid(s)) => return Err(format!("invalid choice: {s}")),
     };
-    Ok(vec![vd_context::contexts_root(&voxdecoder_dir).join(&contexts[picked].slug)])
+    Ok(vec![
+        vd_context::contexts_root(&voxdecoder_dir).join(&contexts[picked].slug)
+    ])
 }
 
 /// Render a menu label; a guessed (unconfirmed) gender gets a trailing `?`.
@@ -137,14 +141,14 @@ fn format_label(
 ) -> String {
     // Room recordings never have a gender — omit the bracket entirely rather than show `[?]`.
     if role == vd_classify::Role::Room {
-        return format!("{:?} {}", role, name);
+        return format!("{role:?} {name}");
     }
     let gender_str = match gender {
-        Some(g) if gender_guessed => format!("{:?}?", g),
-        Some(g) => format!("{:?}", g),
+        Some(g) if gender_guessed => format!("{g:?}?"),
+        Some(g) => format!("{g:?}"),
         None => "?".to_string(),
     };
-    format!("{:?} {} [{}]", role, name, gender_str)
+    format!("{role:?} {name} [{gender_str}]")
 }
 
 /// Working state for one classified input during menu editing.
@@ -171,16 +175,16 @@ impl ClassifyState {
         }
     }
 
-    fn to_input_source(self) -> InputSource {
+    fn to_input_source(&self) -> InputSource {
         InputSource {
             role: match self.role {
                 vd_classify::Role::Room => InputRole::Room,
                 vd_classify::Role::Participant => InputRole::Participant,
             },
-            path: self.path,
+            path: self.path.clone(),
             url: None,
             participant: match self.role {
-                vd_classify::Role::Participant => Some(self.name),
+                vd_classify::Role::Participant => Some(self.name.clone()),
                 vd_classify::Role::Room => None,
             },
             purposes: vec![],
@@ -210,7 +214,7 @@ fn edit_input(
 
     if !trimmed.is_empty() {
         if let Err(e) = parse_edit_string(trimmed, state) {
-            writeln!(output, "parse error: {}", e)?;
+            writeln!(output, "parse error: {e}")?;
         }
     }
 
@@ -271,13 +275,12 @@ fn collect_media_files(working_dir: Option<&std::path::Path>) -> Result<Vec<Path
                 }
             }
         }
-        Err(e) => return Err(format!("read_dir failed: {}", e)),
+        Err(e) => return Err(format!("read_dir failed: {e}")),
     }
 
     files.sort();
     Ok(files)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -292,7 +295,10 @@ mod tests {
         let mut output = Vec::new();
         let got = prompt_named_context(Some(dir.path()), &mut input, &mut output).unwrap();
         assert!(got.is_empty());
-        assert!(output.is_empty(), "must not print anything when there's nothing to choose");
+        assert!(
+            output.is_empty(),
+            "must not print anything when there's nothing to choose"
+        );
     }
 
     #[test]

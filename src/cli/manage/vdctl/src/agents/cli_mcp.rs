@@ -26,12 +26,7 @@ pub fn cli_bin(adapter: &AgentAdapter) -> Result<String, Error> {
         .first()
         .cloned()
         .or_else(|| adapter.bins.first().cloned())
-        .ok_or_else(|| {
-            Error::Message(format!(
-                "{}: CLI adapter has no `bins` entry",
-                adapter.name
-            ))
-        })
+        .ok_or_else(|| Error::Message(format!("{}: CLI adapter has no `bins` entry", adapter.name)))
 }
 
 /// Prefer config-file presence — `claude mcp list` health-checks servers and can hang.
@@ -55,17 +50,16 @@ fn config_has_server(path: &Path, name: &str) -> bool {
         return false;
     };
     let Ok(value) = serde_json::from_str::<Value>(&raw) else {
-        return raw.to_ascii_lowercase().contains(&name.to_ascii_lowercase());
+        return raw
+            .to_ascii_lowercase()
+            .contains(&name.to_ascii_lowercase());
     };
     if value.pointer(&format!("/mcpServers/{name}")).is_some() {
         return true;
     }
     if let Some(projects) = value.get("projects").and_then(|p| p.as_object()) {
         for project in projects.values() {
-            if project
-                .pointer(&format!("/mcpServers/{name}"))
-                .is_some()
-            {
+            if project.pointer(&format!("/mcpServers/{name}")).is_some() {
                 return true;
             }
         }
@@ -151,8 +145,7 @@ pub fn uninstall(adapter: &AgentAdapter, dry_run: bool) -> Result<(), Error> {
         .map_err(|e| Error::Message(format!("failed to run `{bin} mcp remove`: {e}")))?;
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-        if err.contains("not found") || err.contains("does not exist") || err.contains("no mcp")
-        {
+        if err.contains("not found") || err.contains("does not exist") || err.contains("no mcp") {
             return Ok(());
         }
         return Err(Error::Message(format!(

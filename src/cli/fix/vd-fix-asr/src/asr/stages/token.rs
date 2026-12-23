@@ -15,7 +15,9 @@ pub fn tokenize(input: &str) -> Vec<Tok<'_>> {
     let mut rest = input;
     while !rest.is_empty() {
         let mut chars = rest.char_indices();
-        let (_, first) = chars.next().expect("non-empty");
+        let Some((_, first)) = chars.next() else {
+            break;
+        };
         let word = is_wordish(first);
         let end = chars
             .find(|(_, c)| is_wordish(*c) != word)

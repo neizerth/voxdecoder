@@ -197,7 +197,7 @@ pub fn health(platform: &Platform, json: bool) -> Result<(), Error> {
         ));
     }
     let health = client::call(platform, "server.health", None)?;
-    crate::output::emit_value(json, health.clone(), |v| {
+    crate::output::emit_value(json, health, |v| {
         println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
     })
 }

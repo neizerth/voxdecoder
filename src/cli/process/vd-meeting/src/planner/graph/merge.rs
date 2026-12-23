@@ -31,7 +31,7 @@ pub fn append_merge(
     let mut step = Step::new(Capability::MeetingMerge);
     step.id = Some("meeting".into());
     step.inputs = inputs;
-    let stem = crate::planner::artifact_name::meeting_artifact_stem(resolved);
+    let artifact_stem = crate::planner::artifact_name::meeting_artifact_stem(resolved);
     let json_name = crate::planner::artifact_name::meeting_artifact_json_name(resolved);
     if let Some(dir) = &resolved.output.dir {
         step.output = Some(dir.join(&json_name));
@@ -41,7 +41,7 @@ pub fn append_merge(
     }
 
     let mut opts = overwrite_opt(options);
-    opts.insert("artifact_stem".into(), ArgValue::String(stem));
+    opts.insert("artifact_stem".into(), ArgValue::String(artifact_stem));
     opts.insert("alignment".into(), alignment_to_arg(&resolved.meeting));
     opts.insert(
         "participants".into(),
@@ -52,19 +52,13 @@ pub fn append_merge(
     for &idx in &resolved.text_sources {
         let src = &resolved.inputs[idx];
         if let Some(label) = src.display_name.as_ref().filter(|s| !s.is_empty()) {
-            speaker_labels.insert(
-                src.branch_id.clone(),
-                ArgValue::String(label.clone()),
-            );
+            speaker_labels.insert(src.branch_id.clone(), ArgValue::String(label.clone()));
         }
     }
     if !speaker_labels.is_empty() {
         opts.insert("speaker_labels".into(), ArgValue::Map(speaker_labels));
     }
-    opts.insert(
-        "texts".into(),
-        ArgValue::Strings(text_ids.iter().cloned().collect()),
-    );
+    opts.insert("texts".into(), ArgValue::Strings(text_ids.to_vec()));
     // ADR 0016: room/mix transcript ids — subtracted against participant turns at merge.
     let mix_text_ids: Vec<String> = resolved
         .text_sources

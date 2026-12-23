@@ -1,8 +1,8 @@
 //! Disfluency detector — combine lexical, structural, and morphological signals.
 
-use crate::rule_engine::Confidence;
 use super::dictionary::DisfluencyDictionary;
 use super::patterns;
+use crate::rule_engine::Confidence;
 
 /// Result of disfluency detection.
 #[derive(Debug, Clone)]
@@ -48,10 +48,7 @@ impl DisfluencyDetector {
     pub fn is_orphan_letter(&self, text: &str) -> Option<Confidence> {
         // Get only alphabetic part (skip trailing punctuation)
         let trimmed = text.trim();
-        let alpha_part: String = trimmed
-            .chars()
-            .take_while(|c| c.is_alphabetic())
-            .collect();
+        let alpha_part: String = trimmed.chars().take_while(|c| c.is_alphabetic()).collect();
 
         // Must be single character and in dictionary
         if !alpha_part.is_empty() && self.dict.orphan_letters.is_orphan(&alpha_part) {
@@ -88,9 +85,9 @@ impl DisfluencyDetector {
         }
 
         // Pattern: word ... filler ... word
-        let first_is_word = !tokens[0].trim().is_empty() && !self.is_filler(tokens[0]).is_some();
+        let first_is_word = !tokens[0].trim().is_empty() && self.is_filler(tokens[0]).is_none();
         let middle_is_filler = self.is_filler(tokens[1]).is_some();
-        let last_is_word = !tokens[2].trim().is_empty() && !self.is_filler(tokens[2]).is_some();
+        let last_is_word = !tokens[2].trim().is_empty() && self.is_filler(tokens[2]).is_none();
 
         if first_is_word && middle_is_filler && last_is_word {
             Some(Confidence::Certain)
@@ -161,6 +158,8 @@ mod tests {
         assert!(detector.is_empty_hesitation(&tokens).is_some());
 
         let tokens_no_hesitation = vec!["я", "и", "думаю"];
-        assert!(detector.is_empty_hesitation(&tokens_no_hesitation).is_none());
+        assert!(detector
+            .is_empty_hesitation(&tokens_no_hesitation)
+            .is_none());
     }
 }

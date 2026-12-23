@@ -105,11 +105,7 @@ fn missing_input_exit_3() {
 fn run_progress_has_analyzing_and_layout() {
     let dir = TempDir::new().unwrap();
     let input = dir.path().join("meeting.txt");
-    fs::write(
-        &input,
-        "One. Two. Three. Anyway four. Five. Six.",
-    )
-    .unwrap();
+    fs::write(&input, "One. Two. Three. Anyway four. Five. Six.").unwrap();
     let cfg = dir.path().join("config.toml");
     let models = dir.path().join("models");
 

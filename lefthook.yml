@@ -4,6 +4,8 @@ colors: false
 pre-commit:
   parallel: false
   commands:
+    lint:
+      run: npm run lint:rust
     test:
       run: npm test
 

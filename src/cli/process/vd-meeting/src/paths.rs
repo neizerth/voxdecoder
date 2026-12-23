@@ -1,4 +1,3 @@
-
 //! Platform paths for `vd-meeting`.
 
 use std::path::{Path, PathBuf};

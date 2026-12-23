@@ -8,13 +8,11 @@
 //! language), third-party-licensed assets that don't belong tracked in this repo (see ADR 0021).
 //! A missing dictionary is not an error: every check degrades to "unknown", so Stage 4's
 //! dictionary-backed dedupe simply doesn't fire rather than the binary refusing to run.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use zspell::Dictionary;
-
 const MAX_UPWARD_SEARCH: usize = 12;
 
 fn find_dictionaries_dir() -> Option<PathBuf> {
@@ -37,15 +35,18 @@ fn find_dictionaries_dir() -> Option<PathBuf> {
 /// of the process. Directory-keyed caching is also what makes this module safe to unit-test
 /// in parallel (`cargo test` runs all tests in one process): each test's own tempdir is a
 /// distinct key, never colliding with another test's.
-fn cache() -> &'static Mutex<HashMap<(PathBuf, String), Option<&'static Dictionary>>> {
-    static CACHE: OnceLock<Mutex<HashMap<(PathBuf, String), Option<&'static Dictionary>>>> =
-        OnceLock::new();
+type DictCache = HashMap<(PathBuf, String), Option<&'static Dictionary>>;
+
+fn cache() -> &'static Mutex<DictCache> {
+    static CACHE: OnceLock<Mutex<DictCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn dictionary_in_dir(dict_dir: &std::path::Path, lang: &str) -> Option<&'static Dictionary> {
     let key = (dict_dir.to_path_buf(), lang.to_string());
-    let mut guard = cache().lock().expect("dictionary cache lock poisoned");
+    let mut guard = cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(entry) = guard.get(&key) {
         return *entry;
     }
@@ -221,8 +222,14 @@ mod tests {
         std::fs::create_dir_all(&ctx_dict_dir).unwrap();
         write_minimal_dict(&ctx_dict_dir, "ru_RU", "плюшка");
 
-        assert!(is_known_word_with_context("плюшка", &[dir.path().to_path_buf()]));
-        assert!(!is_known_word_with_context("совершеннослучайное", &[dir.path().to_path_buf()]));
+        assert!(is_known_word_with_context(
+            "плюшка",
+            &[dir.path().to_path_buf()]
+        ));
+        assert!(!is_known_word_with_context(
+            "совершеннослучайное",
+            &[dir.path().to_path_buf()]
+        ));
     }
 
     #[test]

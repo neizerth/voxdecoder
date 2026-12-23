@@ -1,6 +1,8 @@
-//! Stage 4 — dictionary-assisted merge/split (ADR 0010/0020): `этотоже` →
-//! `это тоже` (split), `дата сет` → `датасет` (merge), `отличноно` →
-//! `отлично` (duplicated-trailing-fragment split, ADR 0020 Tier 0 #3).
+//! Stage 4 — dictionary-assisted merge/split (ADR 0010/0020).
+//!
+//! Examples: `этотоже` → `это тоже` (split), `дата сет` → `датасет` (merge),
+//! `отличноно` → `отлично` (duplicated-trailing-fragment split, ADR 0020
+//! Tier 0 #3).
 //!
 //! Split has two paths, both `Certain` confidence: the curated static table
 //! (exact known ASR artifacts) checked first, then a general fallback —

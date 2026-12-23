@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use vd_input::{resolve, ResolveContext, SubtitlePolicy};
 pub use vd_input::InputSource;
+use vd_input::{resolve, ResolveContext, SubtitlePolicy};
 use vd_meeting::{
     plan_job, BuildOptions, InputPurpose, InputRole, MeetingModel, MeetingOutput, MeetingRequest,
     TranscribeDefaults,
@@ -102,13 +102,13 @@ fn default_true() -> bool {
     true
 }
 
-fn lookup<'a>(
-    store: Option<&'a JobStore>,
-) -> Option<Box<dyn Fn(&str) -> Result<PathBuf, String> + 'a>> {
-    store.map(|s| {
-        Box::new(move |id: &str| s.resolve_artifact(id).map_err(|e| e.to_string()))
-            as Box<dyn Fn(&str) -> Result<PathBuf, String> + 'a>
-    })
+type ArtifactLookup<'a> = Box<dyn Fn(&str) -> Result<PathBuf, String> + 'a>;
+
+fn lookup(store: Option<&JobStore>) -> Option<ArtifactLookup<'_>> {
+    let store = store?;
+    Some(Box::new(move |id: &str| {
+        store.resolve_artifact(id).map_err(|e| e.to_string())
+    }))
 }
 
 pub fn plan_audio(
@@ -132,7 +132,9 @@ pub fn plan_audio(
     }
 
     let boxed = lookup(store);
-    let lookup_ref = boxed.as_ref().map(|b| b.as_ref() as &dyn Fn(&str) -> Result<PathBuf, String>);
+    let lookup_ref = boxed
+        .as_ref()
+        .map(|b| b.as_ref() as &dyn Fn(&str) -> Result<PathBuf, String>);
     let resolved = resolve(&request.audio, &ctx, lookup_ref)
         .map_err(|e| PlanError::InvalidInput(e.to_string()))?;
     let audio = resolved
@@ -384,89 +386,10 @@ fn materialize_meeting(
         inputs.push(input.to_meeting_source(data_dir, store)?);
     }
     if inputs.is_empty() {
-        let audio = request.audio.as_ref().ok_or_else(|| {
-            PlanError::InvalidInput(
-                "meeting requires inputs, audio, document, or meeting_yaml".into(),
-            )
-        })?;
-        audio
-            .validate_xor()
-            .map_err(|e| PlanError::InvalidInput(e.to_string()))?;
-        if let Some(url) = audio.as_url() {
-            inputs.push(vd_meeting::InputSource {
-                role: InputRole::Room,
-                path: PathBuf::new(),
-                url: Some(url.to_string()),
-                participant: None,
-                purposes: Vec::new(),
-                subtitles: None,
-                provider: None,
-            });
-        } else {
-            let boxed = lookup(store);
-            let lookup_ref = boxed
-                .as_ref()
-                .map(|b| b.as_ref() as &dyn Fn(&str) -> Result<PathBuf, String>);
-            let resolved = resolve(audio, &ResolveContext::new(data_dir), lookup_ref)
-                .map_err(|e| PlanError::InvalidInput(e.to_string()))?;
-            inputs.push(vd_meeting::InputSource {
-                role: InputRole::Room,
-                path: resolved
-                    .require_audio()
-                    .map_err(|e| PlanError::InvalidInput(e.to_string()))?
-                    .clone(),
-                url: None,
-                participant: None,
-                purposes: Vec::new(),
-                subtitles: None,
-                provider: None,
-            });
-        }
+        inputs.push(room_from_audio(request, data_dir, store)?);
     }
-
-    if let Some(docs) = &request.docs {
-        let has_context = inputs.iter().any(|i| i.role == InputRole::Context);
-        if !has_context {
-            inputs.push(vd_meeting::InputSource {
-                role: InputRole::Context,
-                path: docs.clone(),
-                url: None,
-                participant: None,
-                purposes: Vec::new(),
-                subtitles: None,
-                provider: None,
-            });
-        }
-    }
-
-    if !request.context.is_empty() {
-        let root = request.working_dir.as_deref().ok_or_else(|| {
-            PlanError::InvalidInput(
-                "context requires working_dir (no server-side cwd to locate .voxdecoder/contexts/)"
-                    .into(),
-            )
-        })?;
-        let voxdecoder_dir = root.join(vd_artifact::paths::DEFAULT_PROJECT_DIR_NAME);
-        for name in &request.context {
-            let slug = vd_context::slugify(name);
-            let dir = vd_context::contexts_root(&voxdecoder_dir).join(&slug);
-            if !dir.is_dir() {
-                return Err(PlanError::InvalidInput(format!(
-                    "context '{name}' not found (looked for {}) — run `vdctl context list`",
-                    dir.display()
-                )));
-            }
-            inputs.push(vd_meeting::InputSource {
-                role: InputRole::Context,
-                path: dir,
-                url: None,
-                participant: None,
-                purposes: Vec::new(),
-                subtitles: None,
-                provider: None,
-            });
-        }
-    }
+    attach_docs(&mut inputs, request.docs.as_ref());
+    attach_named_contexts(&mut inputs, request)?;
 
     Ok((
         MeetingRequest {
@@ -477,6 +400,102 @@ fn materialize_meeting(
         },
         request.options.clone(),
     ))
+}
+
+fn room_from_audio(
+    request: &MeetingPlanRequest,
+    data_dir: &Path,
+    store: Option<&JobStore>,
+) -> Result<vd_meeting::InputSource, PlanError> {
+    let audio = request.audio.as_ref().ok_or_else(|| {
+        PlanError::InvalidInput("meeting requires inputs, audio, document, or meeting_yaml".into())
+    })?;
+    audio
+        .validate_xor()
+        .map_err(|e| PlanError::InvalidInput(e.to_string()))?;
+    if let Some(url) = audio.as_url() {
+        return Ok(vd_meeting::InputSource {
+            role: InputRole::Room,
+            path: PathBuf::new(),
+            url: Some(url.to_string()),
+            participant: None,
+            purposes: Vec::new(),
+            subtitles: None,
+            provider: None,
+        });
+    }
+    let boxed = lookup(store);
+    let lookup_ref = boxed
+        .as_ref()
+        .map(|b| b.as_ref() as &dyn Fn(&str) -> Result<PathBuf, String>);
+    let resolved = resolve(audio, &ResolveContext::new(data_dir), lookup_ref)
+        .map_err(|e| PlanError::InvalidInput(e.to_string()))?;
+    Ok(vd_meeting::InputSource {
+        role: InputRole::Room,
+        path: resolved
+            .require_audio()
+            .map_err(|e| PlanError::InvalidInput(e.to_string()))?
+            .clone(),
+        url: None,
+        participant: None,
+        purposes: Vec::new(),
+        subtitles: None,
+        provider: None,
+    })
+}
+
+fn attach_docs(inputs: &mut Vec<vd_meeting::InputSource>, docs: Option<&PathBuf>) {
+    let Some(docs) = docs else {
+        return;
+    };
+    if inputs.iter().any(|i| i.role == InputRole::Context) {
+        return;
+    }
+    inputs.push(vd_meeting::InputSource {
+        role: InputRole::Context,
+        path: docs.clone(),
+        url: None,
+        participant: None,
+        purposes: Vec::new(),
+        subtitles: None,
+        provider: None,
+    });
+}
+
+fn attach_named_contexts(
+    inputs: &mut Vec<vd_meeting::InputSource>,
+    request: &MeetingPlanRequest,
+) -> Result<(), PlanError> {
+    if request.context.is_empty() {
+        return Ok(());
+    }
+    let root = request.working_dir.as_deref().ok_or_else(|| {
+        PlanError::InvalidInput(
+            "context requires working_dir (no server-side cwd to locate .voxdecoder/contexts/)"
+                .into(),
+        )
+    })?;
+    let voxdecoder_dir = root.join(vd_artifact::paths::DEFAULT_PROJECT_DIR_NAME);
+    for name in &request.context {
+        let slug = vd_context::slugify(name);
+        let dir = vd_context::contexts_root(&voxdecoder_dir).join(&slug);
+        if !dir.is_dir() {
+            return Err(PlanError::InvalidInput(format!(
+                "context '{name}' not found (looked for {}) — run `vdctl context list`",
+                dir.display()
+            )));
+        }
+        inputs.push(vd_meeting::InputSource {
+            role: InputRole::Context,
+            path: dir,
+            url: None,
+            participant: None,
+            purposes: Vec::new(),
+            subtitles: None,
+            provider: None,
+        });
+    }
+    Ok(())
 }
 
 fn parse_meeting_document(raw: &str) -> Result<(MeetingRequest, Option<BuildOptions>), PlanError> {

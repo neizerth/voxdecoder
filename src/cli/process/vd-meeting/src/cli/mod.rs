@@ -1,7 +1,7 @@
 //! Commands for `vd-meeting`.
-
 mod config_cmd;
 mod run;
+mod run_assemble;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -202,7 +202,9 @@ fn validate_run(cli: RunCli, force_dry: bool) -> Result<RunArgs, CliError> {
         return Err(CliError::usage("--json requires --dry-run (or use plan)"));
     }
     if cli.interactive && cli.non_interactive {
-        return Err(CliError::usage("cannot use both --interactive and --non-interactive"));
+        return Err(CliError::usage(
+            "cannot use both --interactive and --non-interactive",
+        ));
     }
     let meeting_file = cli.meeting_flag.or(cli.meeting_file);
     if meeting_file.is_none() && cli.inputs.is_empty() {

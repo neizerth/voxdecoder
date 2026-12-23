@@ -83,3 +83,34 @@ fn dry_run_and_stub_run() {
         .success();
     assert!(out.exists());
 }
+
+#[test]
+fn missing_ffmpeg_error_names_ffmpeg() {
+    let dir = TempDir::new().unwrap();
+    let input = dir.path().join("in.wav");
+    fs::write(&input, b"audio-bytes").unwrap();
+    let cfg = dir.path().join("config.toml");
+    fs::write(&cfg, "provider = \"ffmpeg\"\n").unwrap();
+    let out = dir.path().join("out.wav");
+
+    let mut cmd = bin();
+    with_isolation(&mut cmd, &cfg);
+    cmd.env("VD_FFMPEG", dir.path().join("no-ffmpeg"))
+        .env("PATH", dir.path())
+        .args([
+            "run",
+            "-i",
+            input.to_str().unwrap(),
+            "--filter",
+            "normalize",
+            "--provider",
+            "ffmpeg",
+            "-o",
+            out.to_str().unwrap(),
+            "--overwrite",
+            "-q",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("ffmpeg"));
+}

@@ -12,4 +12,4 @@ pub mod transport;
 
 pub use client::{call, JsonRpcClient, RpcError};
 pub use rpc::{ErrorObject, Id, Notification, Request, Response, JSONRPC_VERSION};
-pub use transport::{resolve_endpoint, serve, Endpoint, TransportKind};
+pub use transport::{resolve_endpoint, serve, Endpoint, ResolvedKind, TransportKind};

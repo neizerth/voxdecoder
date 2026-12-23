@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use super::normalize_input::{normalize_one_input, NormalizeIds};
 use super::PlanError;
 use crate::model::{
     DiarizationEnabled, InputPurpose, InputRole, InputSource, MeetingModel, MeetingOutput,
@@ -69,97 +70,13 @@ pub fn normalize(request: &MeetingRequest) -> Result<ResolvedMeeting, PlanError>
         .any(|s| s.role == InputRole::Participant);
     let diarization = meeting.diarization.enabled;
 
-    let mut used_ids: HashSet<String> = HashSet::new();
-    let mut inputs = Vec::with_capacity(request.inputs.len());
-    let mut track_idx = 0u32;
-    let mut has_room = false;
-    let mut has_context = false;
-    let mut text_sources = Vec::new();
-    let mut timeline_sources = Vec::new();
-
-    for (i, src) in request.inputs.iter().enumerate() {
-        validate_source(src)?;
-        let url = src
-            .url
-            .as_deref()
-            .map(str::trim)
-            .filter(|u| !u.is_empty())
-            .map(str::to_string);
-        let path = if url.is_some() {
-            PathBuf::new()
-        } else {
-            resolve_path(&working_dir, &src.path)
-        };
-        let purposes = resolve_purposes(src, has_participant, diarization)?;
-
-        let branch_id = match src.role {
-            InputRole::Room => {
-                has_room = true;
-                unique_id("room", &mut used_ids)
-            }
-            InputRole::Participant => {
-                let base = src
-                    .participant
-                    .clone()
-                    .or_else(|| {
-                        if let Some(u) = &url {
-                            Some(slugify(u))
-                        } else {
-                            path.file_stem()
-                                .and_then(|s| s.to_str())
-                                .map(str::to_string)
-                        }
-                    })
-                    .unwrap_or_else(|| {
-                        let id = format!("track-{track_idx}");
-                        track_idx += 1;
-                        id
-                    });
-                sanitize_id(&base, &mut used_ids)
-            }
-            InputRole::Context => {
-                has_context = true;
-                unique_id("context", &mut used_ids)
-            }
-        };
-
-        let display_name = match src.role {
-            InputRole::Participant => {
-                let from_participant = src
-                    .participant
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                let from_stem = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                // Prefer the label that keeps the original script (Игорь.wav +
-                // participant=igor → display Игорь). Latin ids stay fine for wiring.
-                prefer_original_script(from_participant, from_stem)
-            }
-            _ => None,
-        };
-
-        if purposes.contains(&InputPurpose::Transcript) {
-            text_sources.push(i);
-        }
-        if purposes.contains(&InputPurpose::Timeline) {
-            timeline_sources.push(i);
-        }
-
-        inputs.push(ResolvedInput {
-            role: src.role,
-            path,
-            url,
-            subtitles: src.subtitles.clone(),
-            participant: src.participant.clone(),
-            purposes,
-            branch_id,
-            display_name,
-        });
-    }
+    let NormalizedInputs {
+        inputs,
+        has_room,
+        has_context,
+        text_sources,
+        timeline_sources,
+    } = resolve_normalized_inputs(request, &working_dir, has_participant, diarization)?;
 
     if text_sources.is_empty() {
         return Err(PlanError::Usage(
@@ -181,6 +98,59 @@ pub fn normalize(request: &MeetingRequest) -> Result<ResolvedMeeting, PlanError>
     })
 }
 
+struct NormalizedInputs {
+    inputs: Vec<ResolvedInput>,
+    has_room: bool,
+    has_context: bool,
+    text_sources: Vec<usize>,
+    timeline_sources: Vec<usize>,
+}
+
+fn resolve_normalized_inputs(
+    request: &MeetingRequest,
+    working_dir: &Path,
+    has_participant: bool,
+    diarization: DiarizationEnabled,
+) -> Result<NormalizedInputs, PlanError> {
+    let mut used_ids: HashSet<String> = HashSet::new();
+    let mut inputs = Vec::with_capacity(request.inputs.len());
+    let mut track_idx = 0u32;
+    let mut has_room = false;
+    let mut has_context = false;
+    let mut text_sources = Vec::new();
+    let mut timeline_sources = Vec::new();
+
+    for (i, src) in request.inputs.iter().enumerate() {
+        let resolved = normalize_one_input(
+            src,
+            working_dir,
+            has_participant,
+            diarization,
+            NormalizeIds {
+                used_ids: &mut used_ids,
+                track_idx: &mut track_idx,
+                has_room: &mut has_room,
+                has_context: &mut has_context,
+            },
+        )?;
+        if resolved.purposes.contains(&InputPurpose::Transcript) {
+            text_sources.push(i);
+        }
+        if resolved.purposes.contains(&InputPurpose::Timeline) {
+            timeline_sources.push(i);
+        }
+        inputs.push(resolved);
+    }
+
+    Ok(NormalizedInputs {
+        inputs,
+        has_room,
+        has_context,
+        text_sources,
+        timeline_sources,
+    })
+}
+
 /// Default purposes when the document omits them.
 ///
 /// | Role | Context | Default |
@@ -190,7 +160,7 @@ pub fn normalize(request: &MeetingRequest) -> Result<ResolvedMeeting, PlanError>
 /// | room | alone, diarization on/auto | `[transcript, timeline]` |
 /// | room | alone, diarization off | `[transcript]` |
 /// | context | any | `[]` |
-fn resolve_purposes(
+pub(super) fn resolve_purposes(
     src: &InputSource,
     has_participant: bool,
     diarization: DiarizationEnabled,
@@ -246,7 +216,7 @@ pub fn require_paths(resolved: &ResolvedMeeting) -> Result<(), PlanError> {
     Ok(())
 }
 
-fn validate_source(src: &InputSource) -> Result<(), PlanError> {
+pub(super) fn validate_source(src: &InputSource) -> Result<(), PlanError> {
     let has_url = src
         .url
         .as_deref()
@@ -320,7 +290,7 @@ fn validate_count_pair(min: Option<u32>, max: Option<u32>, ctx: &str) -> Result<
     Ok(())
 }
 
-fn resolve_path(base: &Path, p: &Path) -> PathBuf {
+pub(super) fn resolve_path(base: &Path, p: &Path) -> PathBuf {
     if p.is_absolute() {
         p.to_path_buf()
     } else {
@@ -333,7 +303,10 @@ fn has_non_ascii_letter(s: &str) -> bool {
 }
 
 /// Prefer a non-ASCII (e.g. Cyrillic) human label over an ASCII slug when both exist.
-fn prefer_original_script(primary: Option<&str>, fallback: Option<&str>) -> Option<String> {
+pub(super) fn prefer_original_script(
+    primary: Option<&str>,
+    fallback: Option<&str>,
+) -> Option<String> {
     match (primary, fallback) {
         (Some(a), Some(b)) => {
             let a_native = has_non_ascii_letter(a);
@@ -350,7 +323,7 @@ fn prefer_original_script(primary: Option<&str>, fallback: Option<&str>) -> Opti
     }
 }
 
-fn slugify(s: &str) -> String {
+pub(super) fn slugify(s: &str) -> String {
     // Keep letters/digits from any script (Игорь → игорь). ASCII-only was wrong:
     // Cyrillic names collapsed to empty → "track" / forced Latin branch ids in transcripts.
     let mut out = String::new();
@@ -364,7 +337,7 @@ fn slugify(s: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-fn sanitize_id(base: &str, used: &mut HashSet<String>) -> String {
+pub(super) fn sanitize_id(base: &str, used: &mut HashSet<String>) -> String {
     let slug = slugify(base);
     let slug = if slug.is_empty() {
         "track".into()
@@ -374,20 +347,14 @@ fn sanitize_id(base: &str, used: &mut HashSet<String>) -> String {
     unique_id(&slug, used)
 }
 
-fn unique_id(base: &str, used: &mut HashSet<String>) -> String {
-    if !used
-        .iter()
-        .any(|u| u.to_lowercase() == base.to_lowercase())
-    {
+pub(super) fn unique_id(base: &str, used: &mut HashSet<String>) -> String {
+    if !used.iter().any(|u| u.to_lowercase() == base.to_lowercase()) {
         used.insert(base.to_string());
         return base.to_string();
     }
     for n in 2..10_000 {
         let cand = format!("{base}-{n}");
-        if !used
-            .iter()
-            .any(|u| u.to_lowercase() == cand.to_lowercase())
-        {
+        if !used.iter().any(|u| u.to_lowercase() == cand.to_lowercase()) {
             used.insert(cand.clone());
             return cand;
         }

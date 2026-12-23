@@ -13,14 +13,41 @@ use tokio_stream::StreamExt;
 use vd_pipeline::{Capability, Job, JobInput, Step};
 use vd_srv::api::grpc;
 use vd_srv::api::grpc::pb::event::Payload;
-use vd_srv::api::grpc::pb::execution_service_client::ExecutionServiceClient;
 use vd_srv::api::grpc::pb::event_service_client::EventServiceClient;
+use vd_srv::api::grpc::pb::execution_service_client::ExecutionServiceClient;
 use vd_srv::api::grpc::pb::operator_service_client::OperatorServiceClient;
 use vd_srv::api::grpc::pb::{Empty, JobId, JobStatus};
 use vd_srv::config::ServerConfig;
 use vd_srv::engine::{TransportEndpoint, TransportStatus};
 use vd_srv::store::{Priority, RestartPolicy};
 use vd_srv::Engine;
+
+fn lazy_channel(
+    endpoint: &str,
+    rpc_timeout: Duration,
+) -> Result<tonic::transport::Channel, String> {
+    tonic::transport::Endpoint::from_shared(endpoint.to_string())
+        .map(|ep| {
+            ep.connect_timeout(Duration::from_millis(300))
+                .timeout(rpc_timeout)
+                .connect_lazy()
+        })
+        .map_err(|e| e.to_string())
+}
+
+async fn wait_lazy_channel(endpoint: &str, rpc_timeout: Duration) -> tonic::transport::Channel {
+    let mut last_err = String::new();
+    for _ in 0..50 {
+        match lazy_channel(endpoint, rpc_timeout) {
+            Ok(channel) => return channel,
+            Err(e) => {
+                last_err = e;
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        }
+    }
+    panic!("connect failed: {last_err}");
+}
 
 fn sample_job(dir: &std::path::Path) -> Job {
     let sample = dir.join("sample.txt");
@@ -68,8 +95,10 @@ fn start_grpc(engine: &Engine) -> (String, Arc<AtomicBool>, thread::JoinHandle<(
 #[test]
 fn grpc_transport_health_typed() {
     let dir = TempDir::new().unwrap();
-    let mut cfg = ServerConfig::default();
-    cfg.workers = 1;
+    let cfg = ServerConfig {
+        workers: 1,
+        ..ServerConfig::default()
+    };
     let engine = Engine::start(dir.path().to_path_buf(), cfg).unwrap();
     let (endpoint, stop, handle) = start_grpc(&engine);
 
@@ -81,19 +110,21 @@ fn grpc_transport_health_typed() {
     let health = rt.block_on(async {
         let mut last_err = String::new();
         for _ in 0..50 {
-            let channel = match tonic::transport::Endpoint::from_shared(endpoint.clone()) {
-                Ok(ep) => ep
-                    .connect_timeout(Duration::from_millis(300))
-                    .timeout(Duration::from_secs(2))
-                    .connect_lazy(),
+            let channel = match lazy_channel(&endpoint, Duration::from_secs(2)) {
+                Ok(channel) => channel,
                 Err(e) => {
-                    last_err = e.to_string();
+                    last_err = e;
                     tokio::time::sleep(Duration::from_millis(40)).await;
                     continue;
                 }
             };
-            let mut client = OperatorServiceClient::new(channel);
-            match tokio::time::timeout(Duration::from_secs(2), client.health(Empty {})).await {
+            let health = tokio::time::timeout(
+                Duration::from_secs(2),
+                OperatorServiceClient::new(channel.clone()).health(Empty {}),
+            )
+            .await;
+            drop(channel);
+            match health {
                 Ok(Ok(resp)) => return resp.into_inner(),
                 Ok(Err(e)) => last_err = e.to_string(),
                 Err(_) => last_err = "health RPC timed out".into(),
@@ -114,8 +145,10 @@ fn grpc_transport_health_typed() {
 #[test]
 fn grpc_get_job_and_watch_job_typed() {
     let dir = TempDir::new().unwrap();
-    let mut cfg = ServerConfig::default();
-    cfg.workers = 1;
+    let cfg = ServerConfig {
+        workers: 1,
+        ..ServerConfig::default()
+    };
     let engine = Engine::start(dir.path().to_path_buf(), cfg).unwrap();
     let rec = engine
         .submit(
@@ -131,62 +164,38 @@ fn grpc_get_job_and_watch_job_typed() {
         .build()
         .unwrap();
 
-    let job_id = rec.id.clone();
+    let job_id = rec.id;
     rt.block_on(async {
-        let mut last_err = String::new();
-        let channel = {
-            let mut ch = None;
-            for _ in 0..50 {
-                match tonic::transport::Endpoint::from_shared(endpoint.clone()) {
-                    Ok(ep) => {
-                        ch = Some(
-                            ep.connect_timeout(Duration::from_millis(300))
-                                .timeout(Duration::from_secs(10))
-                                .connect_lazy(),
-                        );
-                        break;
-                    }
-                    Err(e) => {
-                        last_err = e.to_string();
-                        tokio::time::sleep(Duration::from_millis(40)).await;
-                    }
-                }
-            }
-            ch.unwrap_or_else(|| panic!("connect failed: {last_err}"))
-        };
-
-        let mut exec = ExecutionServiceClient::new(channel.clone());
-        let view = exec
-            .get_job(JobId {
-                id: job_id.clone(),
-            })
+        let channel = wait_lazy_channel(&endpoint, Duration::from_secs(10)).await;
+        let view = ExecutionServiceClient::new(channel.clone())
+            .get_job(JobId { id: job_id.clone() })
             .await
             .expect("GetJob")
             .into_inner();
         assert_eq!(view.id, job_id);
         assert_ne!(view.status, JobStatus::Unspecified as i32);
 
-        let mut events = EventServiceClient::new(channel);
-        let mut stream = events
+        let mut stream = EventServiceClient::new(channel.clone())
             .watch_job(JobId { id: job_id })
             .await
             .expect("WatchJob")
             .into_inner();
+        drop(channel);
 
         let mut saw_terminal = false;
         let mut n = 0usize;
         while let Some(item) = stream.next().await {
             let ev = item.expect("event");
             n += 1;
-            match ev.payload {
-                Some(Payload::JobCompleted(_))
-                | Some(Payload::JobFinished(_))
-                | Some(Payload::JobFailed(_))
-                | Some(Payload::JobCancelled(_)) => {
-                    saw_terminal = true;
-                    break;
-                }
-                _ => {}
+            if let Some(
+                Payload::JobCompleted(_)
+                | Payload::JobFinished(_)
+                | Payload::JobFailed(_)
+                | Payload::JobCancelled(_),
+            ) = ev.payload
+            {
+                saw_terminal = true;
+                break;
             }
             if n > 200 {
                 break;

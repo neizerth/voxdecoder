@@ -1,4 +1,5 @@
 //! GigaChat cloud HTTP client — optional Tier 2 backend (`--backend gigachat`).
+//!
 //! OAuth2 client-credentials exchange (static "Authorization key" → short-lived
 //! Bearer token) mirrors the proven flow already shipped in `vd-postprocess`.
 //! Credential resolution reuses `vd_providers` (same
@@ -243,7 +244,10 @@ impl GigaChatClient {
 /// request, not a cryptographic guarantee.
 fn rand_u64() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let seed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64;
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
     seed ^ (seed.rotate_left(17)) ^ (std::process::id() as u64)
 }
 

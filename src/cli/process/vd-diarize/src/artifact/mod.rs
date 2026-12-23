@@ -78,17 +78,17 @@ pub struct BackendInfo {
 impl SpeakerTimeline {
     pub fn validate(&self) -> Result<(), String> {
         if self.version != 1 {
-            return Err(format!("unsupported SpeakerTimeline version: {}", self.version));
+            return Err(format!(
+                "unsupported SpeakerTimeline version: {}",
+                self.version
+            ));
         }
         if self.backend.provider.is_empty() || self.backend.model.is_empty() {
             return Err("backend.provider and backend.model are required".into());
         }
         for seg in &self.segments {
             if seg.end < seg.start {
-                return Err(format!(
-                    "segment end < start for speaker {}",
-                    seg.speaker
-                ));
+                return Err(format!("segment end < start for speaker {}", seg.speaker));
             }
         }
         Ok(())
@@ -112,10 +112,7 @@ impl SpeakerTimeline {
 }
 
 pub fn default_output_path(input: &Path) -> PathBuf {
-    let stem = input
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("out");
+    let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
     input
         .parent()
         .unwrap_or_else(|| Path::new("."))

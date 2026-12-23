@@ -1,7 +1,9 @@
-//! Load `--materials` (a `vd-assets` bundle: `terms.yml` + `md/`) into a
-//! short glossary block the prompt can attach — same source vd-fix-asr/
-//! vd-fix-terms already read via `req.context_assets`, just turned into
-//! prose for an LLM prompt instead of a phonetic-correction vocabulary set.
+//! Load `--materials` into a short glossary block the prompt can attach.
+//!
+//! `--materials` is a `vd-assets` bundle: `terms.yml` + `md/`. Same source
+//! vd-fix-asr/vd-fix-terms already read via `req.context_assets`, just
+//! turned into prose for an LLM prompt instead of a phonetic-correction
+//! vocabulary set.
 
 use std::path::Path;
 
@@ -9,9 +11,11 @@ use std::path::Path;
 /// is present but empty) — callers must not emit a glossary section at all
 /// in that case, not an empty one.
 pub fn load_glossary(materials_dir: &Path) -> Option<String> {
-    let dict =
-        vd_assets::load_dictionary(&[materials_dir.to_path_buf()], &vd_assets::DictionaryOptions::default())
-            .ok()?;
+    let dict = vd_assets::load_dictionary(
+        &[materials_dir.to_path_buf()],
+        &vd_assets::DictionaryOptions::default(),
+    )
+    .ok()?;
     if dict.entries.is_empty() && dict.forms.is_empty() {
         return None;
     }
@@ -20,7 +24,11 @@ pub fn load_glossary(materials_dir: &Path) -> Option<String> {
         if entry.variants.is_empty() {
             lines.push(entry.canonical.clone());
         } else {
-            lines.push(format!("{} ({})", entry.canonical, entry.variants.join(", ")));
+            lines.push(format!(
+                "{} ({})",
+                entry.canonical,
+                entry.variants.join(", ")
+            ));
         }
     }
     for form in &dict.forms {

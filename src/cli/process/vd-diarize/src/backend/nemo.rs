@@ -1,7 +1,7 @@
 //! NVIDIA NeMo provider — assets installable; local runtime TBD.
 
-use crate::assets;
 use crate::artifact::SpeakerTimeline;
+use crate::assets;
 use crate::backend::{Backend, DiarizeError, DiarizeRequest};
 
 pub struct NemoBackend;

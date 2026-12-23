@@ -25,11 +25,7 @@ pub struct RecipeDoc {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub secrets: BTreeMap<String, String>,
     /// Default runner for graph nodes that omit `runner` (`provider` alias).
-    #[serde(
-        default,
-        alias = "provider",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, alias = "provider", skip_serializing_if = "Option::is_none")]
     pub runner: Option<RunnerSpec>,
     /// Top-level prompt sugar → single `graph` node `main` when `graph` empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -212,12 +208,10 @@ fn parse_outputs_value(value: &serde_yaml::Value) -> Result<Vec<RecipeOutput>, S
                     .and_then(|m| map_str(m, "artifact"))
                     .unwrap_or_else(|| key.clone());
                 let path = inner.and_then(|m| map_str(m, "path"));
-                let r#type = inner
-                    .and_then(|m| map_str(m, "type").or_else(|| map_str(m, "format")));
+                let r#type =
+                    inner.and_then(|m| map_str(m, "type").or_else(|| map_str(m, "format")));
                 let mime = inner.and_then(|m| map_str(m, "mime"));
-                let schema = inner
-                    .and_then(|m| map_str(m, "schema"))
-                    .map(PathBuf::from);
+                let schema = inner.and_then(|m| map_str(m, "schema")).map(PathBuf::from);
                 out.push(RecipeOutput {
                     artifact,
                     path,
@@ -350,7 +344,9 @@ impl RecipeDoc {
             validate_output(path, o)?;
         }
         for (name, refer) in &self.secrets {
-            if !refer.starts_with("env:") && !refer.starts_with("vault:") && !refer.starts_with("file:")
+            if !refer.starts_with("env:")
+                && !refer.starts_with("vault:")
+                && !refer.starts_with("file:")
             {
                 return Err(PostprocessError::Usage(format!(
                     "{}: secret '{name}' must be a ref (env:NAME), not a plain value",
@@ -386,9 +382,7 @@ impl RecipeDoc {
         for (name, refer) in &self.secrets {
             if let Some(env_key) = refer.strip_prefix("env:") {
                 let val = std::env::var(env_key).map_err(|_| {
-                    PostprocessError::Usage(format!(
-                        "secret '{name}': env var '{env_key}' not set"
-                    ))
+                    PostprocessError::Usage(format!("secret '{name}': env var '{env_key}' not set"))
                 })?;
                 out.insert(name.clone(), val);
             } else {

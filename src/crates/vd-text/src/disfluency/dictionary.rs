@@ -88,11 +88,11 @@ impl DisfluencyDictionary {
             fillers: FillerDictionary {
                 certain: vec!["эээ", "ммм", "эм", "мм", "ээ", "ага", "угу", "ахa"]
                     .into_iter()
-                    .map(|s| s.to_string())
+                    .map(std::string::ToString::to_string)
                     .collect(),
                 likely: vec!["ну", "вот", "типа", "как бы", "ну вот", "так сказать"]
                     .into_iter()
-                    .map(|s| s.to_string())
+                    .map(std::string::ToString::to_string)
                     .collect(),
             },
             // "я" (pronoun "I"), "а" (conjunction "but/and"), "у" (preposition
@@ -105,17 +105,17 @@ impl DisfluencyDictionary {
             orphan_letters: OrphanLetterDictionary {
                 certain: vec!["э", "м", "н"]
                     .into_iter()
-                    .map(|s| s.to_string())
+                    .map(std::string::ToString::to_string)
                     .collect(),
                 likely: vec!["е"]
                     .into_iter()
-                    .map(|s| s.to_string())
+                    .map(std::string::ToString::to_string)
                     .collect(),
             },
             stutters: StutterDictionary {
                 patterns: vec!["я-я", "по-по", "н-н", "и-и", "ш-ш", "с-с", "т-т"]
                     .into_iter()
-                    .map(|s| s.to_string())
+                    .map(std::string::ToString::to_string)
                     .collect(),
             },
         }
@@ -127,12 +127,20 @@ impl DisfluencyDictionary {
             fillers: FillerDictionary {
                 certain: vec!["uh", "um", "erm", "er", "uhh", "umm", "hmm"]
                     .into_iter()
-                    .map(|s| s.to_string())
+                    .map(std::string::ToString::to_string)
                     .collect(),
-                likely: vec!["like", "you know", "basically", "actually", "i mean", "sort of", "kind of"]
-                    .into_iter()
-                    .map(|s| s.to_string())
-                    .collect(),
+                likely: vec![
+                    "like",
+                    "you know",
+                    "basically",
+                    "actually",
+                    "i mean",
+                    "sort of",
+                    "kind of",
+                ]
+                .into_iter()
+                .map(std::string::ToString::to_string)
+                .collect(),
             },
             // "a" (indefinite article) and "i" (pronoun "I") are real,
             // extremely common standalone English words — same rationale as
@@ -140,14 +148,14 @@ impl DisfluencyDictionary {
             orphan_letters: OrphanLetterDictionary {
                 certain: vec!["e", "o", "u"]
                     .into_iter()
-                    .map(|s| s.to_string())
+                    .map(std::string::ToString::to_string)
                     .collect(),
                 likely: HashSet::new(),
             },
             stutters: StutterDictionary {
                 patterns: vec!["t-t", "s-s", "d-d", "w-w", "b-b", "c-c", "p-p"]
                     .into_iter()
-                    .map(|s| s.to_string())
+                    .map(std::string::ToString::to_string)
                     .collect(),
             },
         }
@@ -156,9 +164,8 @@ impl DisfluencyDictionary {
     /// Get dictionary by language name.
     pub fn for_language(lang: &str) -> Self {
         match lang {
-            "ru" | "russian" => Self::russian(),
             "en" | "english" => Self::english(),
-            _ => Self::russian(), // Default to Russian
+            _ => Self::russian(),
         }
     }
 }
@@ -178,8 +185,14 @@ mod tests {
     #[test]
     fn test_orphan_letter_lookup() {
         let dict = DisfluencyDictionary::russian();
-        assert_eq!(dict.orphan_letters.confidence("э"), Some(Confidence::Certain));
-        assert_eq!(dict.orphan_letters.confidence("е"), Some(Confidence::Likely));
+        assert_eq!(
+            dict.orphan_letters.confidence("э"),
+            Some(Confidence::Certain)
+        );
+        assert_eq!(
+            dict.orphan_letters.confidence("е"),
+            Some(Confidence::Likely)
+        );
         assert_eq!(dict.orphan_letters.confidence("ы"), None);
     }
 

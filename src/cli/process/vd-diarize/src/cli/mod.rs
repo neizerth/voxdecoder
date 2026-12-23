@@ -185,8 +185,17 @@ fn normalize_argv(mut args: Vec<OsString>) -> Vec<OsString> {
     let known = matches!(
         first.and_then(OsStr::to_str),
         Some(
-            "run" | "install" | "remove" | "list" | "info" | "config" | "help" | "--help"
-                | "-h" | "--version" | "-V"
+            "run"
+                | "install"
+                | "remove"
+                | "list"
+                | "info"
+                | "config"
+                | "help"
+                | "--help"
+                | "-h"
+                | "--version"
+                | "-V"
         )
     );
     if !known {

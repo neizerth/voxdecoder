@@ -26,7 +26,6 @@
 /// AI-agent flow (a human confirms afterward); the same trade-off applies here since
 /// `classify_inputs` output is also confirmed via the `--interactive` wizard, never auto-applied.
 pub fn is_mix_token(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
     const TOKENS: &[&str] = &[
         // English
         "mix",
@@ -46,6 +45,7 @@ pub fn is_mix_token(name: &str) -> bool {
         "слит",
         "полный",
     ];
+    let lower = name.to_ascii_lowercase();
     TOKENS.iter().any(|token| lower.contains(token))
 }
 
@@ -55,12 +55,7 @@ mod tests {
 
     #[test]
     fn recognizes_documented_mix_tokens() {
-        for name in [
-            "meeting mix",
-            "all",
-            "merged track",
-            "общая запись",
-        ] {
+        for name in ["meeting mix", "all", "merged track", "общая запись"] {
             assert!(is_mix_token(name), "expected {name:?} to be a mix token");
         }
     }
@@ -68,7 +63,10 @@ mod tests {
     #[test]
     fn plain_names_are_not_mix_tokens() {
         for name in ["Игорь", "alice", "Владимир"] {
-            assert!(!is_mix_token(name), "did not expect {name:?} to be a mix token");
+            assert!(
+                !is_mix_token(name),
+                "did not expect {name:?} to be a mix token"
+            );
         }
     }
 }

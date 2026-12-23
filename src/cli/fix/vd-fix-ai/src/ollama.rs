@@ -53,13 +53,7 @@ pub enum OllamaError {
 impl OllamaClient {
     /// `host` like `http://localhost:11434` (no trailing slash).
     pub fn new(host: impl Into<String>) -> Self {
-        Self::with_settings(
-            host,
-            DEFAULT_TEMPERATURE,
-            DEFAULT_TIMEOUT_SECS,
-            4096,
-            1_400,
-        )
+        Self::with_settings(host, DEFAULT_TEMPERATURE, DEFAULT_TIMEOUT_SECS, 4096, 1_400)
     }
 
     pub fn with_settings(
@@ -138,7 +132,8 @@ impl OllamaClient {
         let url = format!("{}/api/generate", self.host);
         // Cyrillic ≈ 2–3 chars/token. Enough headroom to rewrite the chunk;
         // too-low caps truncate mid-turn → accept_chunk rejects → wasted time.
-        let est_tokens = (input_chars as i32 * 2 / 5).max(1);
+        let est_tokens = i32::try_from(input_chars).unwrap_or(i32::MAX) * 2 / 5;
+        let est_tokens = est_tokens.max(1);
         let num_predict = (est_tokens + 128).clamp(384, self.num_predict_max);
         let body = GenerateRequest {
             model,
@@ -151,13 +146,19 @@ impl OllamaClient {
             },
         };
 
-        let resp = self.agent.post(&url).send_json(&body).map_err(|e| match e {
-            ureq::Error::Transport(t) => OllamaError::Unreachable(format!("{}: {t}", self.host)),
-            ureq::Error::Status(code, resp) => {
-                let text = resp.into_string().unwrap_or_default();
-                OllamaError::Backend(format!("HTTP {code}: {text}"))
-            }
-        })?;
+        let resp = self
+            .agent
+            .post(&url)
+            .send_json(&body)
+            .map_err(|e| match e {
+                ureq::Error::Transport(t) => {
+                    OllamaError::Unreachable(format!("{}: {t}", self.host))
+                }
+                ureq::Error::Status(code, resp) => {
+                    let text = resp.into_string().unwrap_or_default();
+                    OllamaError::Backend(format!("HTTP {code}: {text}"))
+                }
+            })?;
 
         let parsed: GenerateResponse = resp
             .into_json()
@@ -229,8 +230,10 @@ mod tests {
 
     #[test]
     fn from_provider_config_prefers_url_then_host_option() {
-        let mut cfg = ProviderConfig::default();
-        cfg.url = Some("http://ollama.local:11434/".into());
+        let mut cfg = ProviderConfig {
+            url: Some("http://ollama.local:11434/".into()),
+            ..ProviderConfig::default()
+        };
         cfg.options
             .insert("temperature".into(), serde_json::json!(0.2));
         cfg.options

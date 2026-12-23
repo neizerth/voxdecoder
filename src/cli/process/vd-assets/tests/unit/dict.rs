@@ -3,14 +3,20 @@
 use std::fs;
 
 use tempfile::TempDir;
-use vd_assets::{is_assets_dir, load_dictionary, sibling_dict_files, write_terms, DictionaryOptions};
+use vd_assets::{
+    is_assets_dir, load_dictionary, sibling_dict_files, write_terms, DictionaryOptions,
+};
 
 #[test]
 fn sibling_dict_files_finds_loose_terms_next_to_audio() {
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("audio.mp3"), "x").unwrap();
     fs::write(dir.path().join("terms.yml"), "version: 1\nentries: []\n").unwrap();
-    fs::write(dir.path().join("coaching.dict.yaml"), "version: 1\nentries: []\n").unwrap();
+    fs::write(
+        dir.path().join("coaching.dict.yaml"),
+        "version: 1\nentries: []\n",
+    )
+    .unwrap();
     fs::write(dir.path().join("notes.txt"), "not a glossary").unwrap();
 
     let found = sibling_dict_files(dir.path());
@@ -66,7 +72,10 @@ fn loads_assets_dir_as_unit() {
 
     assert!(is_assets_dir(&assets));
     let dict = load_dictionary(&[assets], &DictionaryOptions::default()).unwrap();
-    assert!(dict.forms.iter().any(|f| f.contains("Kubernetes") || f.contains("AcmeCloud")));
+    assert!(dict
+        .forms
+        .iter()
+        .any(|f| f.contains("Kubernetes") || f.contains("AcmeCloud")));
 }
 
 #[test]

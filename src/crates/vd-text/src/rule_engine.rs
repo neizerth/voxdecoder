@@ -30,9 +30,9 @@ impl std::str::FromStr for Confidence {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "certain" => Ok(Confidence::Certain),
-            "likely" => Ok(Confidence::Likely),
-            "unsafe" => Ok(Confidence::Unsafe),
+            "certain" => Ok(Self::Certain),
+            "likely" => Ok(Self::Likely),
+            "unsafe" => Ok(Self::Unsafe),
             other => Err(RuleEngineError::InvalidConfidence(other.to_string())),
         }
     }
@@ -105,8 +105,8 @@ impl RuleEngine {
 
     /// Load rules from YAML string.
     pub fn from_yaml(yaml_str: &str) -> Result<Self, RuleEngineError> {
-        let rules: Vec<Rule> =
-            serde_yaml::from_str(yaml_str).map_err(|e| RuleEngineError::YamlError(e.to_string()))?;
+        let rules: Vec<Rule> = serde_yaml::from_str(yaml_str)
+            .map_err(|e| RuleEngineError::YamlError(e.to_string()))?;
         Ok(Self::new(rules))
     }
 
@@ -130,7 +130,10 @@ mod tests {
 
     #[test]
     fn test_confidence_parse() {
-        assert_eq!("certain".parse::<Confidence>().unwrap(), Confidence::Certain);
+        assert_eq!(
+            "certain".parse::<Confidence>().unwrap(),
+            Confidence::Certain
+        );
         assert_eq!("likely".parse::<Confidence>().unwrap(), Confidence::Likely);
         assert_eq!("unsafe".parse::<Confidence>().unwrap(), Confidence::Unsafe);
     }
@@ -158,7 +161,7 @@ mod tests {
 
     #[test]
     fn test_rule_engine_from_yaml() {
-        let yaml = r#"
+        let yaml = r"
 - id: filler
   confidence: certain
   when:
@@ -166,7 +169,7 @@ mod tests {
     value: эээ
   action:
     type: remove
-"#;
+";
         let engine = RuleEngine::from_yaml(yaml).unwrap();
         assert_eq!(engine.rules().len(), 1);
         assert_eq!(engine.rules()[0].id, "filler");

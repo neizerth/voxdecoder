@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, thiserror::Error, PartialEq)]
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PromptError {
     #[error("{0}: prompt filename must be <name>.<provider>.md or <name>.<provider>.<label>.md")]
     BadFilename(String),
@@ -19,7 +19,7 @@ pub enum PromptError {
     DuplicateStepNumber(u64, String, String),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptFile {
     pub path: PathBuf,
     /// `Some(n)` → chained step at position `n`; `None` → independent parallel step.
@@ -41,7 +41,10 @@ fn parse_prompt_filename(filename: &str) -> Option<Result<PromptFile, PromptErro
     }
     let name = segments[0].to_string();
     let provider_type = segments[1].to_string();
-    let credential_label = segments.get(2).map(|s| s.to_string()).unwrap_or_else(|| "default".into());
+    let credential_label = segments
+        .get(2)
+        .map(std::string::ToString::to_string)
+        .unwrap_or_else(|| "default".into());
     let order = if !name.is_empty() && name.chars().all(|c| c.is_ascii_digit()) {
         name.parse::<u64>().ok()
     } else {
@@ -56,7 +59,7 @@ fn parse_prompt_filename(filename: &str) -> Option<Result<PromptFile, PromptErro
     }))
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PromptPlan {
     /// Numbered files, ascending numeric order — each step's input is the
     /// previous step's output (Decision 10). Empty if no numbered files.
@@ -67,10 +70,12 @@ pub struct PromptPlan {
     pub parallel: Vec<PromptFile>,
 }
 
-/// Discover and plan prompt files in `dir` (the `prompts/` folder next to the
-/// audio). Non-`.md` entries are ignored. Errors on a malformed prompt
-/// filename or a duplicate chain step number — both are caller mistakes that
-/// should stop the run, not be silently worked around.
+/// Discover and plan prompt files in `dir`.
+///
+/// `dir` is the `prompts/` folder next to the audio. Non-`.md` entries are
+/// ignored. Errors on a malformed prompt filename or a duplicate chain step
+/// number — both are caller mistakes that should stop the run, not be
+/// silently worked around.
 pub fn discover_prompts(dir: &Path) -> Result<PromptPlan, PromptError> {
     if !dir.is_dir() {
         return Ok(PromptPlan::default());
@@ -78,7 +83,7 @@ pub fn discover_prompts(dir: &Path) -> Result<PromptPlan, PromptError> {
     let mut entries: Vec<PromptFile> = Vec::new();
     let mut names: Vec<_> = std::fs::read_dir(dir)
         .map_err(|e| PromptError::BadFilename(format!("{}: {e}", dir.display())))?
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .filter_map(|e| e.file_name().to_str().map(str::to_string))
         .collect();
     names.sort();
@@ -113,7 +118,7 @@ fn plan_from_entries(entries: Vec<PromptFile>) -> Result<PromptPlan, PromptError
             None => parallel.push(entry),
         }
     }
-    chain.sort_by_key(|p| p.order.unwrap());
+    chain.sort_by_key(|p| p.order.unwrap_or(0));
     Ok(PromptPlan { chain, parallel })
 }
 
@@ -136,7 +141,9 @@ mod tests {
 
     #[test]
     fn parses_numbered_with_label() {
-        let pf = parse_prompt_filename("1.openai.personal.md").unwrap().unwrap();
+        let pf = parse_prompt_filename("1.openai.personal.md")
+            .unwrap()
+            .unwrap();
         assert_eq!(pf.order, Some(1));
         assert_eq!(pf.provider_type, "openai");
         assert_eq!(pf.credential_label, "personal");
@@ -144,7 +151,9 @@ mod tests {
 
     #[test]
     fn parses_unnumbered_as_parallel() {
-        let pf = parse_prompt_filename("summary.gigachat.md").unwrap().unwrap();
+        let pf = parse_prompt_filename("summary.gigachat.md")
+            .unwrap()
+            .unwrap();
         assert_eq!(pf.order, None);
         assert_eq!(pf.name, "summary");
     }

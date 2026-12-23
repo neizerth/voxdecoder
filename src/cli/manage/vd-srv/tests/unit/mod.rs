@@ -1,5 +1,6 @@
 //! Unit tests for vd-srv.
 
+#![cfg(test)]
 #![allow(clippy::default_trait_access)]
 
 mod plan;

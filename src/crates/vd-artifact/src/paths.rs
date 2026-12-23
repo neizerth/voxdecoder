@@ -169,11 +169,13 @@ pub fn work_dir_for_input(input: &Path) -> PathBuf {
         .join(DEFAULT_WORK_SUBDIR)
 }
 
-/// User-facing output folder (ADR 0022 Decision 2/11, widened by ADR 0023
-/// Decision 2): `{input_parent}/out`. Every stage of the pipeline — prepared
-/// media, transcripts, each `fix-*` step's output, the final `.raw.md` /
-/// `.ai.md` — lands here now, replacing the old hidden global cache
-/// (`job_cache_dir`) as the default when no explicit output dir is given.
+/// User-facing output folder: `{input_parent}/out`.
+///
+/// ADR 0022 Decision 2/11, widened by ADR 0023 Decision 2. Every stage of the
+/// pipeline — prepared media, transcripts, each `fix-*` step's output, the
+/// final `.raw.md` / `.ai.md` — lands here now, replacing the old hidden
+/// global cache (`job_cache_dir`) as the default when no explicit output dir
+/// is given.
 ///
 /// If `input` is already inside an `out` folder (chained from an earlier
 /// stage whose output already landed there), returns that same folder
@@ -191,10 +193,11 @@ pub fn out_dir_for_input(input: &Path) -> PathBuf {
     out_dir_for_dir(parent)
 }
 
-/// Same as [`out_dir_for_input`], but takes the containing directory
-/// directly — for callers with no single input file to derive a parent from
-/// (e.g. a meeting job with several input tracks; the working directory is
-/// the natural root instead).
+/// Same as [`out_dir_for_input`], but takes the containing directory.
+///
+/// For callers with no single input file to derive a parent from (e.g. a
+/// meeting job with several input tracks; the working directory is the
+/// natural root instead).
 pub fn out_dir_for_dir(parent: &Path) -> PathBuf {
     if is_out_dir(parent) {
         return parent.to_path_buf();
@@ -233,14 +236,15 @@ pub fn project_dir_if_present(start: &Path) -> Option<PathBuf> {
     p.is_dir().then_some(p)
 }
 
-/// Every existing `.voxdecoder/` found by walking upward from `start` (or its
-/// parent, if `start` is a file), closest first, root last. Unlike
-/// [`project_dir_if_present`] this does not stop at the first match — a repo
-/// checked out several levels below a shared team `.voxdecoder/` should still
-/// pick up both, so glossaries/dictionaries autodiscovered by name (see
-/// `*.dict.yaml`, ADR 0021) aren't silently limited to whichever one is nearest.
-/// Honors `VD_PROJECT_DIR` the same way [`resolve_project_dir`] does (returns
-/// just that one override, no walk).
+/// Every existing `.voxdecoder/` found by walking upward from `start`.
+///
+/// Walks from `start` (or its parent, if `start` is a file), closest first,
+/// root last. Unlike [`project_dir_if_present`] this does not stop at the
+/// first match — a repo checked out several levels below a shared team
+/// `.voxdecoder/` should still pick up both, so glossaries/dictionaries
+/// autodiscovered by name (see `*.dict.yaml`, ADR 0021) aren't silently
+/// limited to whichever one is nearest. Honors `VD_PROJECT_DIR` the same way
+/// [`resolve_project_dir`] does (returns just that one override, no walk).
 pub fn project_dirs_upward(start: &Path) -> Vec<PathBuf> {
     if let Ok(p) = env::var(ENV_PROJECT_DIR) {
         let trimmed = p.trim();
@@ -272,11 +276,12 @@ pub fn project_dirs_upward(start: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Combined upward search from both the current directory and `input`'s
-/// directory (per ADR 0021: "process dir, its parents, AND the input file's
-/// folder"). Deduplicated, ordered root-to-leaf with the cwd chain first, so
-/// an input-relative `.voxdecoder/` (more specific to the file being
-/// processed) always wins on a same-key merge over a cwd-relative one.
+/// Combined upward search from cwd and `input`'s directory.
+///
+/// Per ADR 0021: "process dir, its parents, AND the input file's folder".
+/// Deduplicated, ordered root-to-leaf with the cwd chain first, so an
+/// input-relative `.voxdecoder/` (more specific to the file being processed)
+/// always wins on a same-key merge over a cwd-relative one.
 pub fn autodiscover_project_dirs(input: &Path) -> Vec<PathBuf> {
     let cwd_chain = env::current_dir()
         .map(|c| project_dirs_upward(&c))
@@ -285,7 +290,11 @@ pub fn autodiscover_project_dirs(input: &Path) -> Vec<PathBuf> {
 
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    for dir in cwd_chain.into_iter().rev().chain(input_chain.into_iter().rev()) {
+    for dir in cwd_chain
+        .into_iter()
+        .rev()
+        .chain(input_chain.into_iter().rev())
+    {
         if seen.insert(dir.clone()) {
             out.push(dir);
         }
@@ -441,7 +450,11 @@ mod tests {
         let found = autodiscover_project_dirs(&input);
         env::set_current_dir(orig_cwd).unwrap();
 
-        assert_eq!(found.len(), 1, "same .voxdecoder reached via both chains, kept once");
+        assert_eq!(
+            found.len(),
+            1,
+            "same .voxdecoder reached via both chains, kept once"
+        );
     }
 
     #[test]
@@ -464,7 +477,11 @@ mod tests {
         let found = autodiscover_project_dirs(&input);
         env::set_current_dir(orig_cwd).unwrap();
 
-        assert_eq!(found, vec![cwd_ctx, input_ctx], "input-specific dir wins (loads last)");
+        assert_eq!(
+            found,
+            vec![cwd_ctx, input_ctx],
+            "input-specific dir wins (loads last)"
+        );
     }
 
     #[test]
@@ -531,7 +548,10 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         env::set_var(ENV_HOME, dir.path());
         assert_eq!(job_cache_root(), dir.path().join(CACHE_DIR_NAME));
-        assert_eq!(job_cache_dir("abc123"), dir.path().join(CACHE_DIR_NAME).join("abc123"));
+        assert_eq!(
+            job_cache_dir("abc123"),
+            dir.path().join(CACHE_DIR_NAME).join("abc123")
+        );
         env::remove_var(ENV_HOME);
     }
 
@@ -562,7 +582,10 @@ mod tests {
         // Simulate a crashed writer: tmp exists, final does not.
         fs::create_dir_all(tmp_path.parent().unwrap()).unwrap();
         fs::write(&tmp_path, b"partial or complete, doesn't matter yet").unwrap();
-        assert!(!final_path.exists(), "final path must not appear before finalize");
+        assert!(
+            !final_path.exists(),
+            "final path must not appear before finalize"
+        );
 
         finalize_atomic(&tmp_path, &final_path).unwrap();
         assert!(final_path.exists());
@@ -611,7 +634,7 @@ mod tests {
             let tmp_path = parent.join(format!("output.txt.tmp-{}", 90000 + writer_id));
 
             let handle = thread::spawn(move || {
-                let content = format!("writer-{}\n", writer_id);
+                let content = format!("writer-{writer_id}\n");
                 fs::write(&tmp_path, &content).unwrap();
 
                 // Synchronize both writers to maximize the race window around rename().
@@ -635,8 +658,7 @@ mod tests {
         let content = fs::read_to_string(&final_path).unwrap();
         assert!(
             content == "writer-0\n" || content == "writer-1\n",
-            "final file must contain exactly one writer's full content, got: {:?}",
-            content
+            "final file must contain exactly one writer's full content, got: {content:?}"
         );
 
         // POSIX rename() atomically replaces an existing destination rather than failing,
@@ -673,6 +695,9 @@ mod tests {
             !final_path.exists(),
             "final_path must stay invisible after a crashed writer"
         );
-        assert!(tmp_path.exists(), "the orphaned tmp sibling must remain on disk");
+        assert!(
+            tmp_path.exists(),
+            "the orphaned tmp sibling must remain on disk"
+        );
     }
 }

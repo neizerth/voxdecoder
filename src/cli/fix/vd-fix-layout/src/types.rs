@@ -1,8 +1,6 @@
 //! Domain types — re-export shared crates + layout-local resolved config.
 
-pub use vd_artifact::{
-    ArtifactType, FixOptions, FixResult, Language, SpanId, TextSpan, TimeMap,
-};
+pub use vd_artifact::{ArtifactType, FixOptions, FixResult, Language, SpanId, TextSpan, TimeMap};
 pub use vd_progress::ProgressFormat;
 
 /// Paragraph density policy (public). Thresholds live in the language pack / backend.

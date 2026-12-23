@@ -12,12 +12,8 @@ fn require_on_direct_fails() {
 
 #[test]
 fn prefer_on_youtube_ok() {
-    let id = validate_request(
-        "https://youtu.be/abcdefghijk",
-        None,
-        SubtitlePolicy::Prefer,
-    )
-    .unwrap();
+    let id =
+        validate_request("https://youtu.be/abcdefghijk", None, SubtitlePolicy::Prefer).unwrap();
     assert_eq!(id, ProviderId::Youtube);
 }
 

@@ -62,11 +62,7 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
     let sample = std::fs::read_to_string(&args.input).unwrap_or_default();
     let sample_snip: String = sample.chars().take(4000).collect();
 
-    let use_timemap = if args.no_timemap {
-        Some(false)
-    } else {
-        None
-    };
+    let use_timemap = if args.no_timemap { Some(false) } else { None };
 
     let resolved = resolve_run(
         args.input.clone(),
@@ -139,8 +135,9 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
         resolved.language
     };
     let language = match language {
-        Language::Auto => crate::layout::language::detect_language(&sample_from_spans)
-            .unwrap_or(Language::Ru),
+        Language::Auto => {
+            crate::layout::language::detect_language(&sample_from_spans).unwrap_or(Language::Ru)
+        }
         other => other,
     };
 

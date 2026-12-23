@@ -64,24 +64,7 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
     }
 
     if args.dry_run {
-        if args.json {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&plan)
-                    .map_err(|e| CliError::with_code(1, e.to_string()))?
-            );
-        } else {
-            println!(
-                "Inputs: {}\nOutput: {}\nMarkdown dir: {}\nTerms: {}\nOCR: {}\nForce: {}",
-                plan.inputs.join(", "),
-                plan.output,
-                plan.markdown_dir,
-                plan.terms,
-                if plan.ocr { "on" } else { "off" },
-                if plan.force { "on" } else { "off" },
-            );
-        }
-        return Ok(());
+        return print_dry_run(&plan, args.json);
     }
 
     let progress = Progress::new(args.effective_progress());
@@ -136,5 +119,26 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
         result.dictionary.forms.len(),
     );
 
+    Ok(())
+}
+
+fn print_dry_run(plan: &DryRunPlan, json: bool) -> Result<(), CliError> {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(plan)
+                .map_err(|e| CliError::with_code(1, e.to_string()))?
+        );
+    } else {
+        println!(
+            "Inputs: {}\nOutput: {}\nMarkdown dir: {}\nTerms: {}\nOCR: {}\nForce: {}",
+            plan.inputs.join(", "),
+            plan.output,
+            plan.markdown_dir,
+            plan.terms,
+            if plan.ocr { "on" } else { "off" },
+            if plan.force { "on" } else { "off" },
+        );
+    }
     Ok(())
 }

@@ -231,22 +231,29 @@ fn job_logs(engine: &Engine, params: Option<&Value>) -> Result<Value, ErrorObjec
 /// unlike `plan.audio`/`plan.meeting`'s "execute by default" convention, a delete needs an
 /// explicit opt-in; absent that, this is a preview of what *would* be removed.
 fn job_prune(engine: &Engine, params: Option<&Value>) -> Result<Value, ErrorObject> {
-    let statuses = match params.and_then(|p| p.get("statuses")).and_then(Value::as_array) {
-        Some(arr) => {
-            let mut out = Vec::with_capacity(arr.len());
-            for v in arr {
-                let s = v
-                    .as_str()
-                    .ok_or_else(|| ErrorObject::invalid_params("statuses must be strings"))?;
-                out.push(
-                    JobStatus::parse(s)
-                        .ok_or_else(|| ErrorObject::invalid_params(format!("unknown status: {s}")))?,
-                );
+    let statuses =
+        match params
+            .and_then(|p| p.get("statuses"))
+            .and_then(Value::as_array)
+        {
+            Some(arr) => {
+                let mut out = Vec::with_capacity(arr.len());
+                for v in arr {
+                    let s = v
+                        .as_str()
+                        .ok_or_else(|| ErrorObject::invalid_params("statuses must be strings"))?;
+                    out.push(JobStatus::parse(s).ok_or_else(|| {
+                        ErrorObject::invalid_params(format!("unknown status: {s}"))
+                    })?);
+                }
+                out
             }
-            out
-        }
-        None => vec![JobStatus::Completed, JobStatus::Failed, JobStatus::Cancelled],
-    };
+            None => vec![
+                JobStatus::Completed,
+                JobStatus::Failed,
+                JobStatus::Cancelled,
+            ],
+        };
     let older_than_secs = params
         .and_then(|p| p.get("older_than_secs"))
         .and_then(Value::as_u64);

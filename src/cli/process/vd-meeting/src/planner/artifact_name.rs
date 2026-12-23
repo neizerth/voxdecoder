@@ -34,10 +34,7 @@ fn meeting_date_label(resolved: &ResolvedMeeting) -> Option<String> {
             continue;
         }
         if let Some(t) = file_meeting_time(&src.path) {
-            earliest = Some(match earliest {
-                Some(prev) => prev.min(t),
-                None => t,
-            });
+            earliest = Some(earliest.map_or(t, |prev| prev.min(t)));
         }
     }
     let t = earliest?;
@@ -50,7 +47,7 @@ fn file_meeting_time(path: &Path) -> Option<SystemTime> {
 }
 
 fn format_ymd_utc(t: SystemTime) -> Option<String> {
-    let secs = t.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+    let secs = t.duration_since(UNIX_EPOCH).ok()?.as_secs().cast_signed();
     let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
     Some(format!("{y:04}-{m:02}-{d:02}"))
 }
@@ -61,7 +58,7 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
+    let y = yoe.cast_signed() + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
@@ -141,7 +138,9 @@ fn sanitize_filename_part(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{KnownParticipant, MeetingModel, MeetingOutput, Participants};
+    use crate::model::{
+        KnownParticipant, MeetingModel, MeetingOutput, ParticipantConstraints, Participants,
+    };
     use crate::planner::normalize::ResolvedInput;
     use std::fs;
     use tempfile::TempDir;
@@ -200,13 +199,13 @@ mod tests {
                             id: Some("igor".into()),
                             name: Some("Игорь".into()),
                             optional: false,
-                            constraints: Default::default(),
+                            constraints: ParticipantConstraints::default(),
                         },
                         KnownParticipant {
                             id: Some("vladimir".into()),
                             name: Some("Владимир".into()),
                             optional: false,
-                            constraints: Default::default(),
+                            constraints: ParticipantConstraints::default(),
                         },
                     ],
                     ..Default::default()
@@ -229,7 +228,7 @@ mod tests {
                 p.len() == 10
                     && p.as_bytes().get(4) == Some(&b'-')
                     && p.as_bytes().get(7) == Some(&b'-')
-                    && p.chars().filter(|c| c.is_ascii_digit()).count() == 8
+                    && p.chars().filter(char::is_ascii_digit).count() == 8
             }),
             "expected date in stem={stem}"
         );

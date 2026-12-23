@@ -112,7 +112,7 @@ pub fn set_segment_text(artifact: &mut Artifact, id: SegmentId, text: &str) -> b
     let mut applied = false;
     match artifact {
         Artifact::Json(b) => {
-            set_json_segment_text(&mut b.value, &mut index, id, text, &mut applied)
+            set_json_segment_text(&mut b.value, &mut index, id, text, &mut applied);
         }
         Artifact::Jsonl(b) => {
             for line in &mut b.lines {

@@ -71,10 +71,7 @@ pub fn call(client: &RuntimeClient, name: &str, arguments: Value) -> Result<Valu
 
 /// Attach poll hints when a Job id is present (MCP-side; Runtime unchanged).
 fn with_observe(mut value: Value) -> Result<Value, String> {
-    let id = value
-        .get("id")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let id = value.get("id").and_then(Value::as_str).map(str::to_string);
     if let Some(id) = id {
         if let Some(obj) = value.as_object_mut() {
             obj.insert(
@@ -94,29 +91,6 @@ fn with_observe(mut value: Value) -> Result<Value, String> {
 
 fn tool(name: &str, description: &str, input_schema: Value) -> Value {
     json!({"name": name, "description": description, "inputSchema": input_schema})
-}
-
-#[cfg(test)]
-mod observe_tests {
-    use super::with_observe;
-    use serde_json::json;
-
-    #[test]
-    fn attaches_observe_when_id_present() {
-        let out = with_observe(json!({"id": "job-1", "status": "running"})).unwrap();
-        assert_eq!(out["observe"]["mcp_tool"], "get_job");
-        assert!(out["observe"]["cli"].as_str().unwrap().contains("job-1"));
-        assert!(out["observe"]["rule"]
-            .as_str()
-            .unwrap()
-            .contains("get_job"));
-    }
-
-    #[test]
-    fn skips_observe_without_id() {
-        let out = with_observe(json!({"job": {"version": 1}})).unwrap();
-        assert!(out.get("observe").is_none());
-    }
 }
 
 fn id_schema() -> Value {
@@ -247,4 +221,24 @@ fn meeting_schema() -> Value {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod observe_tests {
+    use super::with_observe;
+    use serde_json::json;
+
+    #[test]
+    fn attaches_observe_when_id_present() {
+        let out = with_observe(json!({"id": "job-1", "status": "running"})).unwrap();
+        assert_eq!(out["observe"]["mcp_tool"], "get_job");
+        assert!(out["observe"]["cli"].as_str().unwrap().contains("job-1"));
+        assert!(out["observe"]["rule"].as_str().unwrap().contains("get_job"));
+    }
+
+    #[test]
+    fn skips_observe_without_id() {
+        let out = with_observe(json!({"job": {"version": 1}})).unwrap();
+        assert!(out.get("observe").is_none());
+    }
 }

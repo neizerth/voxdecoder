@@ -36,10 +36,9 @@ impl FileConfig {
                 .provider
                 .clone()
                 .unwrap_or_else(|| d.provider.to_string())),
-            "backend.model" | "model" => Ok(self
-                .model
-                .clone()
-                .unwrap_or_else(|| d.model.to_string())),
+            "backend.model" | "model" => {
+                Ok(self.model.clone().unwrap_or_else(|| d.model.to_string()))
+            }
             "progress" => Ok(self
                 .progress
                 .clone()
@@ -89,10 +88,7 @@ impl FileConfig {
                 "progress = {}",
                 self.progress.as_deref().unwrap_or(d.progress)
             ),
-            format!(
-                "device = {}",
-                self.device.as_deref().unwrap_or("(auto)")
-            ),
+            format!("device = {}", self.device.as_deref().unwrap_or("(auto)")),
         ]
     }
 }

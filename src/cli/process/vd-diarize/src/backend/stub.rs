@@ -21,14 +21,7 @@ impl Backend for StubBackend {
         let meta = std::fs::metadata(&req.input).map_err(|e| DiarizeError::Other(e.to_string()))?;
         let duration = ((meta.len() as f64) / 16_000.0).clamp(2.0, 120.0);
 
-        let speakers = vec![
-            SpeakerId {
-                id: "S0".into(),
-            },
-            SpeakerId {
-                id: "S1".into(),
-            },
-        ];
+        let speakers = vec![SpeakerId { id: "S0".into() }, SpeakerId { id: "S1".into() }];
         let mid = duration / 2.0;
         let overlap_pad = (duration * 0.05).clamp(0.2, 1.0);
         let segments = vec![

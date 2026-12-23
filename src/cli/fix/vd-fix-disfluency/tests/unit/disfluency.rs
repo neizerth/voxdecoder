@@ -3,17 +3,17 @@
 use vd_fix_disfluency::disfluency::{DisfluencyFixer, DisfluencyLoadOptions};
 use vd_fix_disfluency::types::{FixOptions, Language, Mode};
 
+#[cfg(test)]
 fn fixer(language: Language, mode: Mode) -> DisfluencyFixer {
     DisfluencyFixer::load(DisfluencyLoadOptions { language, mode }).unwrap()
 }
-
+#[cfg(test)]
 fn fix(text: &str, language: Language, mode: Mode) -> String {
     fixer(language, mode)
         .fix_text(text, FixOptions::default())
         .unwrap()
         .text
 }
-
 #[test]
 fn mode_off_never_changes_text() {
     let input = "Привет, эээ, как дела?";
@@ -167,10 +167,7 @@ fn light_collapses_echo_invitation_repeats() {
         Language::Ru,
         Mode::Light,
     );
-    assert_eq!(
-        out,
-        "Ну давай. Ну, пример. Но, при reduceRight у тебя"
-    );
+    assert_eq!(out, "Ну давай. Ну, пример. Но, при reduceRight у тебя");
 }
 
 #[test]
@@ -217,13 +214,22 @@ fn orphan_letter_removal_never_touches_real_standalone_words() {
 
     // Standalone "а" / "у" (conjunction / preposition) must never be
     // dropped just for being a single-character token.
-    assert_eq!(fix("а у тебя как?", Language::Ru, Mode::Normal), "а у тебя как?");
+    assert_eq!(
+        fix("а у тебя как?", Language::Ru, Mode::Normal),
+        "а у тебя как?"
+    );
 }
 
 #[test]
 fn normal_mode_removes_likely_confidence_orphan_letter_light_does_not() {
     let light = fix("е... ладно", Language::Ru, Mode::Light);
     let normal = fix("е... ладно", Language::Ru, Mode::Normal);
-    assert!(light.contains('е'), "light should keep Likely-confidence orphan: {light}");
-    assert!(!normal.contains('е'), "normal should drop Likely-confidence orphan: {normal}");
+    assert!(
+        light.contains('е'),
+        "light should keep Likely-confidence orphan: {light}"
+    );
+    assert!(
+        !normal.contains('е'),
+        "normal should drop Likely-confidence orphan: {normal}"
+    );
 }

@@ -15,7 +15,11 @@ pub struct McpServerSpec {
     pub env: Map<String, Value>,
 }
 
-pub fn install_mcp(adapter: &AgentAdapter, spec: &McpServerSpec, dry_run: bool) -> Result<(), Error> {
+pub fn install_mcp(
+    adapter: &AgentAdapter,
+    spec: &McpServerSpec,
+    dry_run: bool,
+) -> Result<(), Error> {
     let Some(key) = adapter.mcp_format.key() else {
         return Ok(());
     };
@@ -60,7 +64,10 @@ pub fn uninstall_mcp(adapter: &AgentAdapter, dry_run: bool) -> Result<(), Error>
     }
 
     if dry_run {
-        eprintln!("  [dry-run] would uninstall Bundle MCP from {}", path.display());
+        eprintln!(
+            "  [dry-run] would uninstall Bundle MCP from {}",
+            path.display()
+        );
         return Ok(());
     }
 
@@ -126,8 +133,8 @@ fn read_json_object(path: &Path) -> Result<Map<String, Value>, Error> {
     if raw.trim().is_empty() {
         return Ok(Map::new());
     }
-    let value: Value =
-        serde_json::from_str(&raw).map_err(|e| Error::Message(format!("{}: {e}", path.display())))?;
+    let value: Value = serde_json::from_str(&raw)
+        .map_err(|e| Error::Message(format!("{}: {e}", path.display())))?;
     match value {
         Value::Object(map) => Ok(map),
         _ => Err(Error::Message(format!(

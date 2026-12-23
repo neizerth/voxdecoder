@@ -13,33 +13,26 @@ pub fn detect_stutter(text: &str) -> Option<(usize, usize, Confidence)> {
 
     // Check if first parts are identical (stuttering pattern)
     if parts.len() >= 2 && parts[0] == parts[1] && !parts[0].is_empty() {
-        let confidence = if parts.len() >= 3 && parts[0] == parts[2] {
-            Confidence::Certain // Triple repeat: very sure
-        } else {
-            Confidence::Certain // Double repeat: also confident
-        };
+        let confidence = Confidence::Certain;
         return Some((0, text.len(), confidence));
     }
 
     None
 }
 
-/// Structural half of orphan-letter detection: true for ANY single alphabetic
-/// token, real word or not ("я", "a", "i" all match). Callers must gate this
-/// with [`super::dictionary::OrphanLetterDictionary`] first (see
-/// `DisfluencyDetector::is_orphan_letter`) — using this function alone would
-/// flag meaningful standalone words as removable hesitation.
+/// Structural half of orphan-letter detection.
+///
+/// True for ANY single alphabetic token, real word or not ("я", "a", "i" all
+/// match). Callers must gate this with [`super::dictionary::OrphanLetterDictionary`]
+/// first (see `DisfluencyDetector::is_orphan_letter`) — using this function
+/// alone would flag meaningful standalone words as removable hesitation.
 pub fn detect_orphan_letter(text: &str) -> Option<(usize, usize, Confidence)> {
     let trimmed = text.trim();
 
     // Get only alphabetic part (skip trailing punctuation)
-    let alpha_part: String = trimmed
-        .chars()
-        .take_while(|c| c.is_alphabetic())
-        .collect();
-
+    let mut alpha = trimmed.chars().take_while(|c| c.is_alphabetic());
     // Must be a single alphabetic character
-    if alpha_part.len() == 0 || alpha_part.chars().count() != 1 {
+    if alpha.next().is_none() || alpha.next().is_some() {
         return None;
     }
 
@@ -55,17 +48,16 @@ pub fn collapse_stutter(text: &str) -> Option<String> {
 
 /// Detect repeated words (филлеры ну... ну..., да-да-да).
 pub fn detect_repeated_word(text: &str) -> Option<(usize, usize, Confidence)> {
-    let parts: Vec<&str> = text.split(|c: char| c == '-' || c.is_whitespace()).collect();
-    let filtered: Vec<&str> = parts.into_iter().filter(|s| !s.is_empty()).collect();
-
-    if filtered.len() < 2 {
-        return None;
-    }
+    let mut parts = text
+        .split(|c: char| c == '-' || c.is_whitespace())
+        .filter(|s| !s.is_empty());
+    let first = parts.next()?;
+    let second = parts.next()?;
 
     // Check if first words repeat
-    if filtered[0] == filtered[1] {
+    if first == second {
         // For common fillers (ну, да, вот), high confidence
-        let confidence = match filtered[0].to_lowercase().as_str() {
+        let confidence = match first.to_lowercase().as_str() {
             "ну" | "да" | "вот" | "так" => Confidence::Likely,
             _ => Confidence::Certain,
         };

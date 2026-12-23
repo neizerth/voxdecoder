@@ -1,5 +1,6 @@
 //! Unit tests for vdctl.
 
+#![cfg(test)]
 use vdctl::config::{self, AutoBuild, PlatformConfig};
 use vdctl::resolve;
 

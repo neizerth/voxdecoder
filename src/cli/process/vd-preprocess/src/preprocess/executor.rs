@@ -77,10 +77,7 @@ pub fn plan(req: &PreprocessRequest) -> Result<ExecutionPlan, PreprocessError> {
         )));
     }
 
-    let default_provider = req
-        .provider
-        .clone()
-        .unwrap_or_else(|| "stub".into());
+    let default_provider = req.provider.clone().unwrap_or_else(|| "stub".into());
     let final_out = resolve_output_path(req)?;
     let work_dir = final_out
         .parent()
@@ -109,8 +106,7 @@ pub fn plan(req: &PreprocessRequest) -> Result<ExecutionPlan, PreprocessError> {
             ))
         };
         let detail_map = describe_step(filter, &current, &out);
-        let detail: serde_json::Map<String, serde_json::Value> =
-            detail_map.into_iter().collect();
+        let detail: serde_json::Map<String, serde_json::Value> = detail_map.into_iter().collect();
         steps.push(PlannedFilter {
             index: i,
             provider: filter.provider.clone(),
@@ -277,10 +273,7 @@ fn probe_duration(path: &Path) -> Result<f64, PreprocessError> {
         .map_err(|e| PreprocessError::Other(format!("ffmpeg probe: {e}")))?;
     let err = String::from_utf8_lossy(&out.stderr);
     parse_ffmpeg_duration(&err).ok_or_else(|| {
-        PreprocessError::Other(format!(
-            "could not probe duration for {}",
-            path.display()
-        ))
+        PreprocessError::Other(format!("could not probe duration for {}", path.display()))
     })
 }
 

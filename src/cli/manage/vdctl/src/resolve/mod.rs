@@ -26,7 +26,6 @@ impl Mode {
         }
     }
 }
-
 #[derive(Debug, Clone)]
 pub struct Platform {
     pub mode: Mode,
@@ -49,7 +48,6 @@ impl Platform {
         self.bin_dir.join(bin_name("vd-mcp"))
     }
 }
-
 pub fn detect(config: &PlatformConfig) -> Result<Platform, Error> {
     let cwd = env::current_dir().map_err(|e| Error::Message(e.to_string()))?;
     let workspace = find_workspace(&cwd).or_else(|| {
@@ -69,7 +67,9 @@ pub fn detect(config: &PlatformConfig) -> Result<Platform, Error> {
     let build = resolve_build_profile(config);
     let bin_dir = match mode {
         Mode::Workspace => {
-            let root = workspace.as_ref().expect("workspace mode");
+            let root = workspace
+                .as_ref()
+                .ok_or_else(|| Error::Workspace("workspace mode".into()))?;
             workspace_bin_dir(root, build)
         }
         Mode::Installed => installed_bin_dir()?,

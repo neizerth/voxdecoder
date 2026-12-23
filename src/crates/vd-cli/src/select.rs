@@ -33,10 +33,12 @@ pub enum ChooseError {
     Invalid(String),
 }
 
-/// Pure, testable selection loop: renders `options` with the current index highlighted
-/// (starting at `default`, or the first option if `None`), applies each `Key` in turn, and
-/// returns as soon as `Enter` or `Escape` is seen. Running out of keys without either counts
-/// as [`SelectOutcome::Aborted`] (mirrors EOF on a real terminal).
+/// Pure, testable selection loop.
+///
+/// Renders `options` with the current index highlighted (starting at `default`, or the first
+/// option if `None`), applies each `Key` in turn, and returns as soon as `Enter` or `Escape`
+/// is seen. Running out of keys without either counts as [`SelectOutcome::Aborted`] (mirrors
+/// EOF on a real terminal).
 pub fn run_select<W: Write>(
     options: &[&str],
     default: Option<usize>,
@@ -89,24 +91,28 @@ fn render<W: Write>(
     for (i, opt) in options.iter().enumerate() {
         write!(output, "\r\x1b[K")?;
         if i == current {
-            write!(output, "\x1b[36m❯ {}\x1b[0m\r\n", opt)?;
+            write!(output, "\x1b[36m❯ {opt}\x1b[0m\r\n")?;
         } else {
-            write!(output, "  {}\r\n", opt)?;
+            write!(output, "  {opt}\r\n")?;
         }
     }
     output.flush()
 }
 
-/// `true` when both stdin and stdout are a real interactive terminal — the precondition for
-/// arrow-key selection. `false` under a pipe, a redirect, or `cargo test` (no controlling TTY).
+/// Whether both stdin and stdout are a real interactive terminal.
+///
+/// This is the precondition for arrow-key selection. Returns `false` under a pipe, a redirect,
+/// or `cargo test` (no controlling TTY).
 pub fn is_interactive_tty() -> bool {
     atty::is(atty::Stream::Stdin) && atty::is(atty::Stream::Stdout)
 }
 
-/// Numbered-prompt fallback: prints `prompt`, then each option as `N) label`, marking
-/// `default` (if any) with `(default)`. A blank line accepts the default when there is one,
-/// otherwise it's [`ChooseError::Eof`] — some choices (e.g. meeting vs. batch) have no sane
-/// default and must be answered explicitly.
+/// Numbered-prompt fallback.
+///
+/// Prints `prompt`, then each option as `N) label`, marking `default` (if any) with
+/// `(default)`. A blank line accepts the default when there is one, otherwise it's
+/// [`ChooseError::Eof`] — some choices (e.g. meeting vs. batch) have no sane default and
+/// must be answered explicitly.
 pub fn choose_numbered<R: BufRead, W: Write>(
     prompt: &str,
     options: &[&str],
@@ -114,7 +120,7 @@ pub fn choose_numbered<R: BufRead, W: Write>(
     input: &mut R,
     output: &mut W,
 ) -> Result<usize, ChooseError> {
-    writeln!(output, "{}", prompt).ok();
+    writeln!(output, "{prompt}").ok();
     for (i, opt) in options.iter().enumerate() {
         let marker = if default == Some(i) { " (default)" } else { "" };
         writeln!(output, "  {}) {}{}", i + 1, opt, marker).ok();
@@ -139,9 +145,11 @@ pub fn choose_numbered<R: BufRead, W: Write>(
     }
 }
 
-/// Real-terminal arrow-key select: enables raw mode, reads key events, redraws the highlighted
-/// list in place. Not unit-tested (needs an actual TTY) — [`choose`] only calls this when
-/// [`is_interactive_tty`] is true, so headless/CI/test runs never touch it.
+/// Real-terminal arrow-key select.
+///
+/// Enables raw mode, reads key events, and redraws the highlighted list in place. Not
+/// unit-tested (needs an actual TTY) — [`choose`] only calls this when [`is_interactive_tty`]
+/// is true, so headless/CI/test runs never touch it.
 pub fn select_on_terminal(
     prompt: &str,
     options: &[&str],
@@ -151,7 +159,7 @@ pub fn select_on_terminal(
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 
     let mut stdout = io::stdout();
-    writeln!(stdout, "{}", prompt)?;
+    writeln!(stdout, "{prompt}")?;
     enable_raw_mode()?;
 
     let mut current = default.unwrap_or(0).min(options.len().saturating_sub(1));
@@ -214,11 +222,13 @@ fn collapse_to_choice<W: Write>(
     output.flush()
 }
 
-/// Present a fixed-choice menu, dispatching automatically: arrow-key select with highlight on
-/// a real interactive terminal ([`select_on_terminal`]), numbered fallback ([`choose_numbered`])
-/// otherwise. If the terminal path itself errors (raw mode unsupported, etc.), degrades to the
-/// numbered fallback rather than failing outright. `default` is `None` when there's no sane
-/// default and the user must answer explicitly (e.g. meeting vs. batch).
+/// Present a fixed-choice menu, dispatching automatically.
+///
+/// Uses arrow-key select with highlight on a real interactive terminal
+/// ([`select_on_terminal`]), numbered fallback ([`choose_numbered`]) otherwise. If the
+/// terminal path itself errors (raw mode unsupported, etc.), degrades to the numbered
+/// fallback rather than failing outright. `default` is `None` when there's no sane default
+/// and the user must answer explicitly (e.g. meeting vs. batch).
 pub fn choose<R: BufRead, W: Write>(
     prompt: &str,
     options: &[&str],
@@ -271,8 +281,13 @@ mod tests {
     #[test]
     fn run_select_up_wraps_to_last() {
         let mut output = Vec::new();
-        let outcome = run_select(&["A", "B", "C"], Some(0), [Key::Up, Key::Enter], &mut output)
-            .unwrap();
+        let outcome = run_select(
+            &["A", "B", "C"],
+            Some(0),
+            [Key::Up, Key::Enter],
+            &mut output,
+        )
+        .unwrap();
         assert_eq!(outcome, SelectOutcome::Selected(2));
     }
 
@@ -320,7 +335,10 @@ mod tests {
         .unwrap();
         let printed = String::from_utf8(output).unwrap();
         for line in printed.split("\r\n") {
-            assert!(!line.contains('\n'), "bare \\n found outside \\r\\n: {printed:?}");
+            assert!(
+                !line.contains('\n'),
+                "bare \\n found outside \\r\\n: {printed:?}"
+            );
         }
     }
 
@@ -413,22 +431,38 @@ mod tests {
         let mut output = Vec::new();
         choose_numbered(
             "Existing outputs:",
-            &["Overwrite / reprocess from scratch", "Continue / reuse existing"],
+            &[
+                "Overwrite / reprocess from scratch",
+                "Continue / reuse existing",
+            ],
             Some(1),
             &mut input,
             &mut output,
         )
         .unwrap();
         let printed = String::from_utf8(output).unwrap();
-        assert!(printed.contains("2) Continue / reuse existing (default)"), "{printed}");
-        assert!(printed.contains("1) Overwrite / reprocess from scratch"), "{printed}");
+        assert!(
+            printed.contains("2) Continue / reuse existing (default)"),
+            "{printed}"
+        );
+        assert!(
+            printed.contains("1) Overwrite / reprocess from scratch"),
+            "{printed}"
+        );
     }
 
     #[test]
     fn choose_numbered_no_default_has_no_marker() {
         let mut input = Cursor::new(b"1\n".to_vec());
         let mut output = Vec::new();
-        choose_numbered("Pick:", &["Meeting", "Batch"], None, &mut input, &mut output).unwrap();
+        choose_numbered(
+            "Pick:",
+            &["Meeting", "Batch"],
+            None,
+            &mut input,
+            &mut output,
+        )
+        .unwrap();
         let printed = String::from_utf8(output).unwrap();
         assert!(!printed.contains("(default)"), "{printed}");
     }

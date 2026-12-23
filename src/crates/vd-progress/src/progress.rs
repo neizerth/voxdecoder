@@ -180,9 +180,7 @@ impl Progress {
     }
 
     fn remap_percent(local: Option<u8>) -> Option<u8> {
-        let Some(local) = local else {
-            return None;
-        };
+        let local = local?;
         let base: u8 = std::env::var("VD_PROGRESS_STEP_BASE")
             .ok()
             .and_then(|s| s.parse().ok())

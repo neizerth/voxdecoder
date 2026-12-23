@@ -9,9 +9,17 @@
 
 use crate::artifact::{Overlap, Segment};
 
-/// Derive `overlaps[]` from `segments`. Adjacent/overlapping regions across
-/// more than two simultaneously-active speakers merge into one `Overlap`
-/// listing every speaker active anywhere in that merged span.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Start,
+    End,
+}
+
+/// Derive `overlaps[]` from `segments`.
+///
+/// Adjacent/overlapping regions across more than two simultaneously-active
+/// speakers merge into one `Overlap` listing every speaker active anywhere
+/// in that merged span.
 pub fn derive_overlaps(segments: &[Segment]) -> Vec<Overlap> {
     if segments.len() < 2 {
         return Vec::new();
@@ -20,11 +28,6 @@ pub fn derive_overlaps(segments: &[Segment]) -> Vec<Overlap> {
     // Boundary sweep: at every segment start/end, track how many distinct
     // speakers are simultaneously active. A run where that count is >= 2 is
     // one overlap region.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Kind {
-        Start,
-        End,
-    }
     let mut events: Vec<(f64, Kind, usize)> = Vec::with_capacity(segments.len() * 2);
     for (i, seg) in segments.iter().enumerate() {
         if seg.end > seg.start {
@@ -36,7 +39,7 @@ pub fn derive_overlaps(segments: &[Segment]) -> Vec<Overlap> {
     // when another begins doesn't count as overlapping.
     events.sort_by(|a, b| {
         a.0.partial_cmp(&b.0)
-            .unwrap()
+            .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| (a.1 == Kind::Start).cmp(&(b.1 == Kind::Start)))
     });
 
@@ -72,7 +75,10 @@ pub fn derive_overlaps(segments: &[Segment]) -> Vec<Overlap> {
 }
 
 fn distinct_speaker_count(active: &[usize], segments: &[Segment]) -> usize {
-    let mut speakers: Vec<&str> = active.iter().map(|&i| segments[i].speaker.as_str()).collect();
+    let mut speakers: Vec<&str> = active
+        .iter()
+        .map(|&i| segments[i].speaker.as_str())
+        .collect();
     speakers.sort_unstable();
     speakers.dedup();
     speakers.len()
@@ -92,6 +98,10 @@ fn speakers_active_in(segments: &[Segment], start: f64, end: f64) -> Vec<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_eq_f64(actual: f64, expected: f64) {
+        assert!((actual - expected).abs() < f64::EPSILON);
+    }
 
     fn seg(speaker: &str, start: f64, end: f64) -> Segment {
         Segment {
@@ -113,8 +123,8 @@ mod tests {
         let segments = vec![seg("a", 0.0, 5.0), seg("b", 3.0, 8.0)];
         let overlaps = derive_overlaps(&segments);
         assert_eq!(overlaps.len(), 1);
-        assert_eq!(overlaps[0].start, 3.0);
-        assert_eq!(overlaps[0].end, 5.0);
+        assert_eq_f64(overlaps[0].start, 3.0);
+        assert_eq_f64(overlaps[0].end, 5.0);
         assert_eq!(overlaps[0].speakers, vec!["a", "b"]);
     }
 
@@ -126,17 +136,13 @@ mod tests {
 
     #[test]
     fn three_way_overlap_merges_into_one_region_with_all_speakers() {
-        let segments = vec![
-            seg("a", 0.0, 10.0),
-            seg("b", 2.0, 6.0),
-            seg("c", 4.0, 8.0),
-        ];
+        let segments = vec![seg("a", 0.0, 10.0), seg("b", 2.0, 6.0), seg("c", 4.0, 8.0)];
         let overlaps = derive_overlaps(&segments);
         // a+b overlap [2,6), b+c overlap [4,8), a+c overlap [4,8) — the merged
         // span where >=2 speakers are active at once is [2, 8) continuously.
         assert_eq!(overlaps.len(), 1);
-        assert_eq!(overlaps[0].start, 2.0);
-        assert_eq!(overlaps[0].end, 8.0);
+        assert_eq_f64(overlaps[0].start, 2.0);
+        assert_eq_f64(overlaps[0].end, 8.0);
         assert_eq!(overlaps[0].speakers, vec!["a", "b", "c"]);
     }
 
@@ -150,8 +156,10 @@ mod tests {
         ];
         let overlaps = derive_overlaps(&segments);
         assert_eq!(overlaps.len(), 2);
-        assert_eq!((overlaps[0].start, overlaps[0].end), (3.0, 5.0));
-        assert_eq!((overlaps[1].start, overlaps[1].end), (13.0, 15.0));
+        assert_eq_f64(overlaps[0].start, 3.0);
+        assert_eq_f64(overlaps[0].end, 5.0);
+        assert_eq_f64(overlaps[1].start, 13.0);
+        assert_eq_f64(overlaps[1].end, 15.0);
     }
 
     #[test]
@@ -160,7 +168,8 @@ mod tests {
         // b and c DO overlap [5,9); a touches but doesn't overlap either.
         let overlaps = derive_overlaps(&segments);
         assert_eq!(overlaps.len(), 1);
-        assert_eq!((overlaps[0].start, overlaps[0].end), (5.0, 9.0));
+        assert_eq_f64(overlaps[0].start, 5.0);
+        assert_eq_f64(overlaps[0].end, 9.0);
         assert_eq!(overlaps[0].speakers, vec!["b", "c"]);
     }
 

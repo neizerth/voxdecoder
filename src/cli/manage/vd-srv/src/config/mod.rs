@@ -148,10 +148,7 @@ impl Default for ServerConfig {
         #[cfg(target_os = "macos")]
         {
             // Single Metal context — concurrent gigaam Metal loads OOM the GPU.
-            resource_classes.insert(
-                "metal_gpu".into(),
-                ResourceClassConfig { capacity: 1 },
-            );
+            resource_classes.insert("metal_gpu".into(), ResourceClassConfig { capacity: 1 });
         }
         Self {
             workers: default_workers(),
@@ -219,11 +216,11 @@ pub fn load(path: &Path) -> Result<FileConfig, String> {
 
 /// Fill platform Resource Classes missing from older configs (do not overwrite explicit values).
 pub fn ensure_default_resource_classes(cfg: &mut ServerConfig) {
-    cfg.resource_classes.entry("cpu".into()).or_insert_with(|| {
-        ResourceClassConfig {
+    cfg.resource_classes
+        .entry("cpu".into())
+        .or_insert_with(|| ResourceClassConfig {
             capacity: default_cpu_capacity(),
-        }
-    });
+        });
     #[cfg(target_os = "macos")]
     {
         cfg.resource_classes

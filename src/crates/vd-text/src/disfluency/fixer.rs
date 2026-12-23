@@ -1,8 +1,8 @@
 //! Disfluency fixer — apply cleanup with confidence-based mode gating.
 
-use crate::rule_engine::Confidence;
-use super::detector::{DisfluencyDetector, ArtifactType, DisfluencyHit};
+use super::detector::{ArtifactType, DisfluencyDetector, DisfluencyHit};
 use super::patterns;
+use crate::rule_engine::Confidence;
 
 /// Cleanup mode for disfluency (ADR 012 + ADR 014).
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -17,13 +17,29 @@ impl Mode {
     /// Check if this mode allows a rule at given confidence.
     pub fn allows(&self, confidence: Confidence) -> bool {
         match (self, confidence) {
-            (Mode::Off, _) => false,
-            (Mode::Light, Confidence::Certain) => true,
-            (Mode::Light, _) => false,
-            (Mode::Normal, Confidence::Certain | Confidence::Likely) => true,
-            (Mode::Normal, Confidence::Unsafe) => false,
-            (Mode::Aggressive, _) => true,
+            (Self::Aggressive, _)
+            | (Self::Light, Confidence::Certain)
+            | (Self::Normal, Confidence::Certain | Confidence::Likely) => true,
+            (Self::Off | Self::Light | Self::Normal, _) => false,
         }
+    }
+}
+
+fn hit(
+    artifact_type: ArtifactType,
+    text: String,
+    start: usize,
+    end: usize,
+    confidence: Confidence,
+    rule_id: &str,
+) -> DisfluencyHit {
+    DisfluencyHit {
+        artifact_type,
+        text,
+        start,
+        end,
+        confidence,
+        rule_id: rule_id.to_string(),
     }
 }
 
@@ -77,106 +93,112 @@ impl DisfluencyFixer {
         let mut hits = Vec::new();
 
         for (i, word) in words.iter().enumerate() {
-            let trimmed = word.trim();
-
-            if let Some(conf) = self.detector.is_filler(trimmed) {
-                if !self.is_protected(trimmed) && self.mode.allows(conf) {
-                    hits.push(DisfluencyHit {
-                        artifact_type: ArtifactType::Filler,
-                        text: word.to_string(),
-                        start: 0,
-                        end: word.len(),
-                        confidence: conf,
-                        rule_id: "filler".to_string(),
-                    });
-                }
-            }
-
-            if let Some(conf) = self.detector.is_orphan_letter(trimmed) {
-                if self.mode.allows(conf) {
-                    hits.push(DisfluencyHit {
-                        artifact_type: ArtifactType::OrphanLetter,
-                        text: word.to_string(),
-                        start: 0,
-                        end: word.len(),
-                        confidence: conf,
-                        rule_id: "orphan_letter".to_string(),
-                    });
-                }
-            }
-
-            if let Some(conf) = self.detector.is_glued_onset(trimmed) {
-                if self.mode.allows(conf) {
-                    hits.push(DisfluencyHit {
-                        artifact_type: ArtifactType::GluedOnset,
-                        text: word.to_string(),
-                        start: 0,
-                        end: word.len(),
-                        confidence: conf,
-                        rule_id: "glued_onset".to_string(),
-                    });
-                }
-            }
-
-            if let Some(conf) = self.detector.is_stutter(trimmed) {
-                if self.mode.allows(conf) {
-                    hits.push(DisfluencyHit {
-                        artifact_type: ArtifactType::Stutter,
-                        text: word.to_string(),
-                        start: 0,
-                        end: word.len(),
-                        confidence: conf,
-                        rule_id: "stutter".to_string(),
-                    });
-                }
-            }
-
-            if let Some(conf) = self.detector.is_repeated_word(trimmed) {
-                if !self.is_protected(trimmed) && self.mode.allows(conf) {
-                    hits.push(DisfluencyHit {
-                        artifact_type: ArtifactType::RepeatedWord,
-                        text: word.to_string(),
-                        start: 0,
-                        end: word.len(),
-                        confidence: conf,
-                        rule_id: "repeated_word".to_string(),
-                    });
-                }
-            }
-
-            if i + 1 < words.len() {
-                let next = words[i + 1].trim();
-                if let Some(conf) = self.detector.is_false_start(trimmed, next) {
-                    if self.mode.allows(conf) && self.mode != Mode::Light {
-                        hits.push(DisfluencyHit {
-                            artifact_type: ArtifactType::FalseStart,
-                            text: word.to_string(),
-                            start: 0,
-                            end: word.len(),
-                            confidence: conf,
-                            rule_id: "false_start".to_string(),
-                        });
-                    }
-                }
-            }
+            self.detect_word(words, i, word, &mut hits);
         }
 
         for window in words.windows(3) {
             if let Some(conf) = self.detector.is_empty_hesitation(window) {
                 if self.mode.allows(conf) {
-                    hits.push(DisfluencyHit {
-                        artifact_type: ArtifactType::EmptyHesitation,
-                        text: format!("{} {} {}", window[0], window[1], window[2]),
-                        start: 0,
-                        end: 0,
-                        confidence: conf,
-                        rule_id: "empty_hesitation".to_string(),
-                    });
+                    hits.push(hit(
+                        ArtifactType::EmptyHesitation,
+                        format!("{} {} {}", window[0], window[1], window[2]),
+                        0,
+                        0,
+                        conf,
+                        "empty_hesitation",
+                    ));
                 }
             }
         }
 
         hits
+    }
+
+    fn detect_word(&self, words: &[&str], i: usize, word: &str, hits: &mut Vec<DisfluencyHit>) {
+        let trimmed = word.trim();
+        self.push_if(
+            hits,
+            word,
+            self.detector.is_filler(trimmed),
+            ArtifactType::Filler,
+            "filler",
+            true,
+        );
+        self.push_if(
+            hits,
+            word,
+            self.detector.is_orphan_letter(trimmed),
+            ArtifactType::OrphanLetter,
+            "orphan_letter",
+            false,
+        );
+        self.push_if(
+            hits,
+            word,
+            self.detector.is_glued_onset(trimmed),
+            ArtifactType::GluedOnset,
+            "glued_onset",
+            false,
+        );
+        self.push_if(
+            hits,
+            word,
+            self.detector.is_stutter(trimmed),
+            ArtifactType::Stutter,
+            "stutter",
+            false,
+        );
+        self.push_if(
+            hits,
+            word,
+            self.detector.is_repeated_word(trimmed),
+            ArtifactType::RepeatedWord,
+            "repeated_word",
+            true,
+        );
+
+        if i + 1 < words.len() {
+            let next = words[i + 1].trim();
+            if let Some(conf) = self.detector.is_false_start(trimmed, next) {
+                if self.mode.allows(conf) && self.mode != Mode::Light {
+                    hits.push(hit(
+                        ArtifactType::FalseStart,
+                        word.to_string(),
+                        0,
+                        word.len(),
+                        conf,
+                        "false_start",
+                    ));
+                }
+            }
+        }
+    }
+
+    fn push_if(
+        &self,
+        hits: &mut Vec<DisfluencyHit>,
+        word: &str,
+        conf: Option<Confidence>,
+        artifact_type: ArtifactType,
+        rule_id: &str,
+        skip_protected: bool,
+    ) {
+        let Some(conf) = conf else {
+            return;
+        };
+        if skip_protected && self.is_protected(word.trim()) {
+            return;
+        }
+        if self.mode.allows(conf) {
+            hits.push(hit(
+                artifact_type,
+                word.to_string(),
+                0,
+                word.len(),
+                conf,
+                rule_id,
+            ));
+        }
     }
 
     /// Apply cleanup: return text with artifacts removed/collapsed.
@@ -196,10 +218,7 @@ impl DisfluencyFixer {
                 // false start removes the short prefix token; keep the continuation
             }
 
-            let word_hits: Vec<&DisfluencyHit> = hits
-                .iter()
-                .filter(|h| h.text == *word || (h.rule_id == "false_start" && h.text == *word))
-                .collect();
+            let word_hits: Vec<&DisfluencyHit> = hits.iter().filter(|h| h.text == *word).collect();
 
             let mut drop = false;
             let mut replacement: Option<String> = None;
@@ -233,9 +252,7 @@ impl DisfluencyFixer {
             if i > 0 && i + 1 < words.len() {
                 let window = [words[i - 1], words[i], words[i + 1]];
                 if self.detector.is_empty_hesitation(&window).is_some()
-                    && self
-                        .mode
-                        .allows(Confidence::Certain)
+                    && self.mode.allows(Confidence::Certain)
                     && self.detector.is_filler(words[i]).is_some()
                 {
                     drop = true;
@@ -254,30 +271,5 @@ impl DisfluencyFixer {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_mode_allows() {
-        assert!(!Mode::Off.allows(Confidence::Certain));
-        assert!(Mode::Light.allows(Confidence::Certain));
-        assert!(!Mode::Light.allows(Confidence::Likely));
-        assert!(Mode::Normal.allows(Confidence::Likely));
-        assert!(Mode::Aggressive.allows(Confidence::Unsafe));
-    }
-
-    #[test]
-    fn glued_onset_fixed_in_light_mode() {
-        let fixer = DisfluencyFixer::new("ru", Mode::Light);
-        let (out, hits) = fixer.fix_text("Ччисто никаких ошибок");
-        assert!(hits.iter().any(|h| h.rule_id == "glued_onset"));
-        assert!(out.starts_with("Чисто "), "got: {out}");
-    }
-
-    #[test]
-    fn ddavay_collapsed() {
-        let fixer = DisfluencyFixer::new("ru", Mode::Light);
-        let (out, _) = fixer.fix_text("Ддавай попробуем");
-        assert_eq!(out, "Давай попробуем");
-    }
-}
+#[path = "fixer_tests.rs"]
+mod tests;

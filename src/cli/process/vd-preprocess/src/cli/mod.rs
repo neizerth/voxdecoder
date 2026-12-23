@@ -189,7 +189,9 @@ fn validate_run(cli: RunCli) -> Result<RunArgs, CliError> {
         .input
         .ok_or_else(|| CliError::usage("no input specified (-i)"))?;
     if cli.chain.is_none() && cli.filters.is_empty() {
-        return Err(CliError::usage("no filters specified (--chain or --filter)"));
+        return Err(CliError::usage(
+            "no filters specified (--chain or --filter)",
+        ));
     }
     Ok(RunArgs {
         input,

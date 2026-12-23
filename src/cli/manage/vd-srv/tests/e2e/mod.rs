@@ -1,5 +1,6 @@
 //! Binary e2e for vd-srv.
 
+#![cfg(test)]
 #![allow(clippy::needless_borrows_for_generic_args)]
 
 use std::fs;
@@ -19,6 +20,7 @@ fn serve_ping_stop() {
 
     let bin = cargo_bin!("vd-srv");
     let mut child = Command::new(&bin)
+        .env("TERMUX_VERSION", "0.118")
         .args([
             "serve",
             "--data-dir",
@@ -67,10 +69,7 @@ fn serve_ping_stop() {
         }
     }
     let _ = Command::new(&bin)
-        .env(
-            "VD_SRV_CONFIG",
-            dir.path().join("config.toml"),
-        )
+        .env("VD_SRV_CONFIG", dir.path().join("config.toml"))
         .arg("stop")
         .output();
     let _ = child.wait();

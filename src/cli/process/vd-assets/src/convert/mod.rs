@@ -94,62 +94,16 @@ pub fn run(req: &ConvertRequest) -> Result<ConvertResult, ConvertError> {
         force: req.force,
     };
 
-    let mut converted = Vec::new();
     let mut processed_texts: Vec<PathBuf> = Vec::new();
-
-    // Convert what we can; skip broken Office/PDF (unsupported encodings, etc.)
-    // so one bad Downloads/*.pdf cannot fail the whole audio Job.
-    let mut skipped = 0usize;
-    for src in &convertible {
-        match extract::resolve_document(src, &extract_opts) {
-            Ok(doc) => {
-                let stem = src
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("document");
-                let out_md = unique_md_path(&md_dir, stem);
-                let body = format!(
-                    "<!-- source: {} -->\n\n{}\n",
-                    src.display(),
-                    doc.text.trim()
-                );
-                fs::write(&out_md, body).map_err(|e| ConvertError::Other(e.to_string()))?;
-                converted.push(out_md.clone());
-                processed_texts.push(out_md);
-            }
-            Err(e) => {
-                skipped += 1;
-                eprintln!("warning: skip {}: {e}", src.display());
-            }
-        }
-    }
-    if skipped > 0 {
-        eprintln!(
-            "warning: skipped {skipped} document(s) during convert (see messages above)"
-        );
-    }
+    let converted = convert_documents(&convertible, &md_dir, &extract_opts)?;
 
     if must_convert && converted.is_empty() {
         return Err(ConvertError::Other(
             "conversion required (no text/Markdown inputs) but produced no Markdown".into(),
         ));
     }
-
-    // Include original text/md sources in the dictionary build (and copy into md/).
-    for src in &textish {
-        let name = src
-            .file_name()
-            .map(std::ffi::OsStr::to_owned)
-            .unwrap_or_else(|| "source.txt".into());
-        let mut dest = md_dir.join(&name);
-        if dest.exists() {
-            let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("src");
-            let ext = src.extension().and_then(|s| s.to_str()).unwrap_or("txt");
-            dest = unique_path(&md_dir, &format!("{stem}.orig"), ext);
-        }
-        fs::copy(src, &dest).map_err(|e| ConvertError::Other(e.to_string()))?;
-        processed_texts.push(dest);
-    }
+    processed_texts.extend(converted.iter().cloned());
+    copy_text_sources(&textish, &md_dir, &mut processed_texts)?;
 
     let dict = dict::load_dictionary(&processed_texts, &DictionaryOptions::default())?;
     let terms_path = write_terms(&req.output_dir, &dict)?;
@@ -161,6 +115,66 @@ pub fn run(req: &ConvertRequest) -> Result<ConvertResult, ConvertError> {
         text_sources: textish,
         dictionary: dict,
     })
+}
+
+fn convert_documents(
+    convertible: &[PathBuf],
+    md_dir: &Path,
+    extract_opts: &ExtractOptions,
+) -> Result<Vec<PathBuf>, ConvertError> {
+    // Convert what we can; skip broken Office/PDF (unsupported encodings, etc.)
+    // so one bad Downloads/*.pdf cannot fail the whole audio Job.
+    let mut converted = Vec::new();
+    let mut skipped = 0usize;
+    for src in convertible {
+        match extract::resolve_document(src, extract_opts) {
+            Ok(doc) => {
+                let stem = src
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("document");
+                let out_md = unique_md_path(md_dir, stem);
+                let body = format!(
+                    "<!-- source: {} -->\n\n{}\n",
+                    src.display(),
+                    doc.text.trim()
+                );
+                fs::write(&out_md, body).map_err(|e| ConvertError::Other(e.to_string()))?;
+                converted.push(out_md);
+            }
+            Err(e) => {
+                skipped += 1;
+                eprintln!("warning: skip {}: {e}", src.display());
+            }
+        }
+    }
+    if skipped > 0 {
+        eprintln!("warning: skipped {skipped} document(s) during convert (see messages above)");
+    }
+    Ok(converted)
+}
+
+fn copy_text_sources(
+    textish: &[PathBuf],
+    md_dir: &Path,
+    processed_texts: &mut Vec<PathBuf>,
+) -> Result<(), ConvertError> {
+    // Include original text/md sources in the dictionary build (and copy into md/).
+    for src in textish {
+        let name = src
+            .file_name()
+            .map(std::ffi::OsStr::to_owned)
+            .unwrap_or_else(|| "source.txt".into());
+        let mut dest = md_dir.join(&name);
+        if dest.exists() {
+            let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("src");
+            let ext = src.extension().and_then(|s| s.to_str()).unwrap_or("txt");
+            dest = unique_path(md_dir, &format!("{stem}.orig"), ext);
+        }
+        fs::copy(src, &dest).map_err(|e| ConvertError::Other(e.to_string()))?;
+        processed_texts.push(dest);
+    }
+    Ok(())
 }
 
 fn collect_files(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, ConvertError> {

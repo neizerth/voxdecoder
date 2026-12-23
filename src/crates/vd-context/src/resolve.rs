@@ -1,8 +1,10 @@
-//! Resolve named Contexts (+ optional ad hoc `docs`) into the single path a
-//! caller sends downstream (ADR 0021). Shared by `vd-audio`'s CLI (client-side,
-//! keyed on the process cwd) and `vd-srv`'s `plan.audio`/`plan.meeting`
-//! handlers (server-side, keyed on the request's `working_dir` — the daemon
-//! has no meaningful cwd of its own for the caller's project).
+//! Resolve named Contexts into the single downstream `docs` path.
+//!
+//! Optional ad hoc `docs` are included (ADR 0021). Shared by `vd-audio`'s CLI
+//! (client-side, keyed on the process cwd) and `vd-srv`'s `plan.audio` /
+//! `plan.meeting` handlers (server-side, keyed on the request's
+//! `working_dir` — the daemon has no meaningful cwd of its own for the
+//! caller's project).
 //!
 //! Known limitation (disclosed, not silently dropped): a Context's
 //! `dictionaries/` subdir (Hunspell `.aff`/`.dic` pairs) isn't propagated
@@ -26,10 +28,11 @@ pub enum ResolveError {
     Merge(String),
 }
 
-/// Resolve `names` (+ optional `extra_docs`) into the single `docs` path to
-/// send downstream. `voxdecoder_dir` is the `.voxdecoder` directory itself —
-/// callers resolve project root first (cwd for a local CLI, `working_dir`
-/// for a server-side request).
+/// Resolve `names` into the single downstream `docs` path.
+///
+/// Optional `extra_docs` are included. `voxdecoder_dir` is the `.voxdecoder`
+/// directory itself — callers resolve project root first (cwd for a local
+/// CLI, `working_dir` for a server-side request).
 ///
 /// Returns `Ok(None)` only when `names` is empty and `extra_docs` is `None`
 /// — callers should fall back to their own ad hoc `docs` autodiscovery in
@@ -99,7 +102,9 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("terms.yml"),
-            format!("version: 1\nentries:\n  - canonical: {canonical}\n    variants: [{variant}]\n"),
+            format!(
+                "version: 1\nentries:\n  - canonical: {canonical}\n    variants: [{variant}]\n"
+            ),
         )
         .unwrap();
     }
@@ -146,6 +151,9 @@ mod tests {
             .unwrap()
             .unwrap();
         let text = fs::read_to_string(got.join("terms.yml")).unwrap();
-        assert!(text.contains("GitHub") && text.contains("Docker"), "got: {text}");
+        assert!(
+            text.contains("GitHub") && text.contains("Docker"),
+            "got: {text}"
+        );
     }
 }

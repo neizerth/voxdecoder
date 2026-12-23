@@ -56,10 +56,7 @@ pub(super) fn layout_paragraphs(
 
     let mut out_blocks = Vec::new();
     for block in blocks {
-        let flat = block
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let flat = block.split_whitespace().collect::<Vec<_>>().join(" ");
         let sentences = split_sentences(&flat);
         if sentences.is_empty() {
             continue;

@@ -15,7 +15,7 @@ use crate::paths;
 use crate::resolve::Platform;
 use crate::skills;
 
-pub use bundle::{bundle_installed, bundle_path, build as build_bundle};
+pub use bundle::{build as build_bundle, bundle_installed, bundle_path};
 
 fn say(msg: &str) {
     println!("{msg}");
@@ -48,7 +48,8 @@ pub fn start(platform: &Platform) -> Result<(), Error> {
     // before spawn — otherwise Cursor/Claude leave duplicate gateways around.
     let _ = stop_all(platform);
 
-    fs::create_dir_all(platform.data_dir.join("vdctl")).map_err(|e| Error::Message(e.to_string()))?;
+    fs::create_dir_all(platform.data_dir.join("vdctl"))
+        .map_err(|e| Error::Message(e.to_string()))?;
     let log = platform.data_dir.join("vdctl").join("mcp.log");
     let out = fs::OpenOptions::new()
         .create(true)
@@ -116,7 +117,7 @@ pub fn stop_all(platform: &Platform) -> Result<(), Error> {
             "MCP stopped ({})",
             killed
                 .iter()
-                .map(|p| p.to_string())
+                .map(std::string::ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(", ")
         );
@@ -160,6 +161,22 @@ pub fn install(platform: &Platform, opts: &InstallOpts) -> Result<(), Error> {
         )));
     }
 
+    let selected_skills = discover_and_sync_skills(platform, opts)?;
+    let apps = detect_install_apps(opts)?;
+    maybe_build_bundle(platform, opts, &apps)?;
+    let spec = mcp_server_spec(platform, &mcp_bin);
+    install_into_apps(opts, &apps, &selected_skills, &spec);
+
+    say("Verifying integrations…");
+    println!();
+    verify_inner(platform, opts, &selected_skills, &apps)?;
+    Ok(())
+}
+
+fn discover_and_sync_skills(
+    platform: &Platform,
+    opts: &InstallOpts,
+) -> Result<Vec<skills::Skill>, Error> {
     say("Discovering Skills...");
     println!();
     let report = skills::discover(platform);
@@ -197,7 +214,10 @@ pub fn install(platform: &Platform, opts: &InstallOpts) -> Result<(), Error> {
         }
         println!();
     }
+    Ok(selected_skills)
+}
 
+fn detect_install_apps(opts: &InstallOpts) -> Result<Vec<agents::AgentAdapter>, Error> {
     say("Probing AI applications (desktop + CLI)…");
     let apps = agents::filter_installed_adapters(opts.apps.as_deref())?;
     if apps.is_empty() {
@@ -205,9 +225,6 @@ pub fn install(platform: &Platform, opts: &InstallOpts) -> Result<(), Error> {
             "no installed AI applications matched".into(),
         ));
     }
-
-    let needs_bundle = apps.iter().any(|a| a.kind.uses_bundle());
-
     println!();
     say("Detected:");
     println!();
@@ -215,16 +232,27 @@ pub fn install(platform: &Platform, opts: &InstallOpts) -> Result<(), Error> {
         println!("✔ {} ({})", a.name, a.kind.as_str());
     }
     println!();
+    Ok(apps)
+}
 
-    if needs_bundle {
-        say("Building MCP Bundle (packaging/mcp → .mcpb)…");
-        let bundle = bundle::build(platform, opts.dry_run)?;
-        if !opts.dry_run {
-            println!("✔ {}", bundle.display());
-        }
-        println!();
+fn maybe_build_bundle(
+    platform: &Platform,
+    opts: &InstallOpts,
+    apps: &[agents::AgentAdapter],
+) -> Result<(), Error> {
+    if !apps.iter().any(|a| a.kind.uses_bundle()) {
+        return Ok(());
     }
+    say("Building MCP Bundle (packaging/mcp → .mcpb)…");
+    let bundle = bundle::build(platform, opts.dry_run)?;
+    if !opts.dry_run {
+        println!("✔ {}", bundle.display());
+    }
+    println!();
+    Ok(())
+}
 
+fn mcp_server_spec(platform: &Platform, mcp_bin: &std::path::Path) -> McpServerSpec {
     let mut env = Map::new();
     env.insert("VD_TRANSPORT".into(), json!(platform.transport));
     env.insert(
@@ -234,45 +262,27 @@ pub fn install(platform: &Platform, opts: &InstallOpts) -> Result<(), Error> {
     if let Some(http) = &platform.http {
         env.insert("VD_HTTP".into(), json!(http));
     }
-    let spec = McpServerSpec {
+    McpServerSpec {
         command: mcp_bin.display().to_string(),
         args: vec![],
         env,
-    };
+    }
+}
 
+fn install_into_apps(
+    opts: &InstallOpts,
+    apps: &[agents::AgentAdapter],
+    selected_skills: &[skills::Skill],
+    spec: &McpServerSpec,
+) {
     say("Installing integrations…");
     println!();
     let total = apps.len();
     for (i, app) in apps.iter().enumerate() {
         say(&format!("[{}/{}] {}", i + 1, total, app.name));
-        if app.has_cli_mcp() {
-            match agents::install_cli_mcp(app, &spec, opts.dry_run) {
-                Ok(()) => println!("    ✔ MCP registered (CLI)"),
-                Err(e) => println!("    ✘ MCP register ({e})"),
-            }
-        } else if app.uses_json_mcp_install() {
-            say_detail("writing MCP config…");
-            match agents::install_mcp(app, &spec, opts.dry_run) {
-                Ok(()) => {
-                    if app.kind.uses_bundle() {
-                        println!("    ✔ Bundle installed");
-                    } else {
-                        println!("    ✔ MCP configured");
-                    }
-                }
-                Err(e) => {
-                    if app.kind.uses_bundle() {
-                        println!("    ✘ Bundle ({e})");
-                    } else {
-                        println!("    ✘ MCP config ({e})");
-                    }
-                }
-            }
-        } else {
-            println!("    · no MCP installer for this adapter yet");
-        }
+        install_one_app(app, spec, opts.dry_run);
         if !opts.no_skills {
-            for skill in &selected_skills {
+            for skill in selected_skills {
                 say_detail(&format!("linking skill {}…", skill.id));
                 match skills::link_skill_to_app(app, skill, opts.dry_run) {
                     Ok(()) => println!("    ✔ {}", skill.id),
@@ -282,11 +292,35 @@ pub fn install(platform: &Platform, opts: &InstallOpts) -> Result<(), Error> {
         }
         println!();
     }
+}
 
-    say("Verifying integrations…");
-    println!();
-    verify_inner(platform, opts, &selected_skills, &apps)?;
-    Ok(())
+fn install_one_app(app: &agents::AgentAdapter, spec: &McpServerSpec, dry_run: bool) {
+    if app.has_cli_mcp() {
+        match agents::install_cli_mcp(app, spec, dry_run) {
+            Ok(()) => println!("    ✔ MCP registered (CLI)"),
+            Err(e) => println!("    ✘ MCP register ({e})"),
+        }
+    } else if app.uses_json_mcp_install() {
+        say_detail("writing MCP config…");
+        match agents::install_mcp(app, spec, dry_run) {
+            Ok(()) => {
+                if app.kind.uses_bundle() {
+                    println!("    ✔ Bundle installed");
+                } else {
+                    println!("    ✔ MCP configured");
+                }
+            }
+            Err(e) => {
+                if app.kind.uses_bundle() {
+                    println!("    ✘ Bundle ({e})");
+                } else {
+                    println!("    ✘ MCP config ({e})");
+                }
+            }
+        }
+    } else {
+        println!("    · no MCP installer for this adapter yet");
+    }
 }
 
 pub fn update(platform: &Platform, opts: &InstallOpts) -> Result<(), Error> {
@@ -295,7 +329,7 @@ pub fn update(platform: &Platform, opts: &InstallOpts) -> Result<(), Error> {
     install(platform, opts)
 }
 
-pub fn uninstall(_platform: &Platform, opts: &InstallOpts) -> Result<(), Error> {
+pub fn uninstall(platform: &Platform, opts: &InstallOpts) -> Result<(), Error> {
     let apps = agents::filter_installed_adapters(opts.apps.as_deref())?;
     if apps.is_empty() {
         return Err(Error::Message(
@@ -303,14 +337,14 @@ pub fn uninstall(_platform: &Platform, opts: &InstallOpts) -> Result<(), Error> 
         ));
     }
 
-    let report = skills::discover(_platform);
+    let report = skills::discover(platform);
     let skills_only = opts.skills.is_some() || !opts.exclude.is_empty();
     let selected_skills = if opts.no_skills {
         Vec::new()
     } else if skills_only {
         skills::select_skills(&report, opts.skills.as_deref(), &opts.exclude)?
     } else {
-        report.skills.clone()
+        report.skills
     };
     let strip_bundle = !skills_only;
 
@@ -355,9 +389,18 @@ pub fn uninstall(_platform: &Platform, opts: &InstallOpts) -> Result<(), Error> 
 pub fn verify(platform: &Platform, json: bool) -> Result<(), Error> {
     let report = verify_report(platform)?;
     crate::output::emit_value(json, report.clone(), |v| {
-        println!("Bundle       {}", check_mark(v["bundle_installed"].as_bool()));
-        println!("Gateway bin  {}", check_mark(v["gateway_installed"].as_bool()));
-        println!("Runtime      {}", check_mark(v["runtime_reachable"].as_bool()));
+        println!(
+            "Bundle       {}",
+            check_mark(v["bundle_installed"].as_bool())
+        );
+        println!(
+            "Gateway bin  {}",
+            check_mark(v["gateway_installed"].as_bool())
+        );
+        println!(
+            "Runtime      {}",
+            check_mark(v["runtime_reachable"].as_bool())
+        );
         let skills_n = v["skills_count"].as_u64().unwrap_or(0);
         if v["skills_installed"].as_bool().unwrap_or(false) {
             println!("Skills       ✔ ({skills_n} installed)");
@@ -401,7 +444,7 @@ pub fn verify(platform: &Platform, json: bool) -> Result<(), Error> {
             }
         }
     })?;
-    if report.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+    if report.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
         Ok(())
     } else {
         Err(Error::Message("mcp verify failed".into()))
@@ -423,10 +466,7 @@ fn verify_inner(
             say_detail("checking MCP registration in config…");
             let reg_ok = opts.dry_run || agents::cli_mcp_registered(app);
             println!("    {} CLI found", if cli_ok { "✔" } else { "✘" });
-            println!(
-                "    {} MCP registered",
-                if reg_ok { "✔" } else { "✘" }
-            );
+            println!("    {} MCP registered", if reg_ok { "✔" } else { "✘" });
             if reg_ok {
                 println!("    ✔ Server visible");
             } else if !opts.dry_run {
@@ -458,10 +498,7 @@ fn verify_inner(
                 "    {} {label} installed",
                 if installed { "✔" } else { "✘" }
             );
-            println!(
-                "    {} {label} active",
-                if installed { "✔" } else { "✘" }
-            );
+            println!("    {} {label} active", if installed { "✔" } else { "✘" });
         } else if app.kind.uses_bundle() {
             println!("    · Bundle (unsupported)");
         }
@@ -536,59 +573,12 @@ fn verify_report(platform: &Platform) -> Result<serde_json::Value, Error> {
             continue;
         }
         let adapter = adapters.iter().find(|a| a.id == agent.id);
-        let mut checks = Vec::new();
-        let mut ok = true;
-        let mut hint = None;
-
-        if let Some(ad) = adapter {
-            if ad.has_cli_mcp() {
-                let cli = which_ok(ad);
-                checks.push(json!({"label": "CLI found", "ok": cli}));
-                let reg = agent.configured;
-                checks.push(json!({"label": "MCP registered", "ok": reg}));
-                checks.push(json!({"label": "Server visible", "ok": reg}));
-                ok = cli && reg;
-                if !reg {
-                    hint = Some(format!(
-                        "VoxDecoder MCP server is not registered in {}.\n\nRun:\n\n    vdctl mcp install --apps {}",
-                        ad.name, ad.id
-                    ));
-                    integration_ok = false;
-                    issues.push(format!("{}: MCP not registered", ad.name));
-                }
-            } else if ad.uses_json_mcp_install() {
-                let label = if ad.kind.uses_bundle() {
-                    "Bundle"
-                } else {
-                    "MCP"
-                };
-                checks.push(json!({"label": format!("{label} installed"), "ok": agent.configured}));
-                checks.push(json!({"label": format!("{label} active"), "ok": agent.configured}));
-                ok = agent.configured;
-                if !agent.configured {
-                    hint = Some(format!(
-                        "{label} not active in {}.\n\nRun:\n\n    vdctl mcp install --apps {}",
-                        ad.name, ad.id
-                    ));
-                    // Soft fail: installed apps without config do not fail overall verify.
-                }
-            } else if ad.kind.uses_bundle() {
-                checks.push(json!({"label": "Bundle (unsupported)", "ok": true}));
-            } else {
-                checks.push(json!({"label": "detected", "ok": true}));
-            }
+        let (app, failed) = inspect_installed_agent(agent, adapter);
+        if failed {
+            integration_ok = false;
+            issues.push(format!("{}: MCP not registered", agent.name));
         }
-
-        apps.push(json!({
-            "id": agent.id,
-            "name": agent.name,
-            "kind": agent.kind,
-            "installed": agent.installed,
-            "configured": agent.configured,
-            "ok": ok,
-            "checks": checks,
-            "hint": hint,
-        }));
+        apps.push(app);
     }
 
     if !skills_ok {
@@ -615,6 +605,68 @@ fn verify_report(platform: &Platform) -> Result<serde_json::Value, Error> {
         "apps": apps,
         "issues": issues,
     }))
+}
+
+fn inspect_installed_agent(
+    agent: &agents::Agent,
+    adapter: Option<&agents::AgentAdapter>,
+) -> (serde_json::Value, bool) {
+    let mut checks = Vec::new();
+    let mut ok = true;
+    let mut hint = None;
+    let mut failed = false;
+
+    if let Some(ad) = adapter {
+        if ad.has_cli_mcp() {
+            let cli = which_ok(ad);
+            checks.push(json!({"label": "CLI found", "ok": cli}));
+            let reg = agent.configured;
+            checks.push(json!({"label": "MCP registered", "ok": reg}));
+            checks.push(json!({"label": "Server visible", "ok": reg}));
+            ok = cli && reg;
+            if !reg {
+                hint = Some(format!(
+                    "VoxDecoder MCP server is not registered in {}.\n\nRun:\n\n    vdctl mcp install --apps {}",
+                    ad.name, ad.id
+                ));
+                failed = true;
+            }
+        } else if ad.uses_json_mcp_install() {
+            let label = if ad.kind.uses_bundle() {
+                "Bundle"
+            } else {
+                "MCP"
+            };
+            checks.push(json!({"label": format!("{label} installed"), "ok": agent.configured}));
+            checks.push(json!({"label": format!("{label} active"), "ok": agent.configured}));
+            ok = agent.configured;
+            if !agent.configured {
+                hint = Some(format!(
+                    "{label} not active in {}.\n\nRun:\n\n    vdctl mcp install --apps {}",
+                    ad.name, ad.id
+                ));
+                // Soft fail: installed apps without config do not fail overall verify.
+            }
+        } else if ad.kind.uses_bundle() {
+            checks.push(json!({"label": "Bundle (unsupported)", "ok": true}));
+        } else {
+            checks.push(json!({"label": "detected", "ok": true}));
+        }
+    }
+
+    (
+        json!({
+            "id": agent.id,
+            "name": agent.name,
+            "kind": agent.kind,
+            "installed": agent.installed,
+            "configured": agent.configured,
+            "ok": ok,
+            "checks": checks,
+            "hint": hint,
+        }),
+        failed,
+    )
 }
 
 pub fn status(platform: &Platform, json: bool) -> Result<(), Error> {
@@ -798,10 +850,7 @@ fn mcp_argv0_is_ours(pid: u32, bin: &str) -> bool {
     if first == bin {
         return true;
     }
-    match (
-        std::fs::canonicalize(first),
-        std::fs::canonicalize(bin),
-    ) {
+    match (std::fs::canonicalize(first), std::fs::canonicalize(bin)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }

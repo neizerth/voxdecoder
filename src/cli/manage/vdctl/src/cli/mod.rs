@@ -1,5 +1,7 @@
 //! Command-line interface.
 
+mod config_cmd;
+
 use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -249,11 +251,13 @@ enum ContextAction {
         yes: bool,
     },
     List,
-    Show { name: String },
+    Show {
+        name: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
-enum ConfigAction {
+pub(super) enum ConfigAction {
     /// Platform key (workspace/build/...), `<provider>.<field>` (e.g.
     /// `gigachat.api_key`, `openai.temperature`), or `fix-ai.backend` to
     /// read a cloud / fix-ai setting from `voxdecoder.config.json` instead
@@ -286,7 +290,7 @@ enum ConfigAction {
 
 /// `fix-ai.backend` (also accepts `fix_ai.backend`) — preferred default
 /// backend for the Tier 2 polish pass, stored in `voxdecoder.config.json`.
-fn is_fix_ai_backend_key(key: &str) -> bool {
+pub(super) fn is_fix_ai_backend_key(key: &str) -> bool {
     matches!(key, "fix-ai.backend" | "fix_ai.backend")
 }
 
@@ -296,7 +300,7 @@ fn is_fix_ai_backend_key(key: &str) -> bool {
 /// (so `claude.api_key` and `anthropic.api_key` are the same key) and
 /// `<field>` is any of [`vd_providers::PROVIDER_TOP_FIELDS`] /
 /// [`vd_providers::PROVIDER_OPTION_FIELDS`].
-fn parse_provider_key(key: &str) -> Option<(&str, &str)> {
+pub(super) fn parse_provider_key(key: &str) -> Option<(&str, &str)> {
     let (provider, field) = key.split_once('.')?;
     if matches!(provider, "fix-ai" | "fix_ai") {
         return None;
@@ -307,7 +311,7 @@ fn parse_provider_key(key: &str) -> Option<(&str, &str)> {
     Some((vd_providers::canonicalize_provider_type(provider), field))
 }
 
-fn provider_config_path(global: bool) -> Result<PathBuf, Error> {
+pub(super) fn provider_config_path(global: bool) -> Result<PathBuf, Error> {
     if global {
         vd_providers::global_config_path().map_err(Error::Message)
     } else {
@@ -354,134 +358,173 @@ where
 
     let platform = resolve::detect(&cfg)?;
 
+    dispatch(root, &platform, &config_path, &mut cfg)
+}
+
+fn dispatch(
+    root: Root,
+    platform: &resolve::Platform,
+    config_path: &Path,
+    cfg: &mut PlatformConfig,
+) -> Result<(), Error> {
     match root.command {
-        Command_::Install => update::install(&platform),
-        Command_::Update { channel } => update::update(&platform, channel.as_deref()),
-        Command_::Uninstall { purge } => update::uninstall(&platform, purge),
-        Command_::Up => lifecycle::up(&platform, &cfg),
-        Command_::Ensure => lifecycle::ensure(&platform, &cfg),
-        Command_::Down => lifecycle::down(&platform),
-        Command_::Restart => lifecycle::restart(&platform, &cfg),
-        Command_::Build { profile } => {
-            let root = platform.workspace.as_ref().ok_or_else(|| {
-                Error::Message("build requires workspace mode (run from repo or set workspace=)".into())
-            })?;
-            let build = if let Some(raw) = profile.as_deref() {
-                config::BuildProfile::parse(raw).ok_or_else(|| {
-                    Error::Usage(format!(
-                        "invalid --profile {raw} (expected debug|dev|release|prod)"
-                    ))
-                })?
-            } else {
-                platform.build
-            };
-            resolve::build_workspace(root, build)
-        }
-        Command_::Status => lifecycle::status(&platform, root.json),
-        Command_::Wait { timeout } => lifecycle::wait(&platform, timeout),
-        Command_::Health => discover::health(&platform, root.json),
-        Command_::Doctor => doctor::run(&platform, root.json),
-        Command_::Info => discover::info(&platform, root.json),
-        Command_::Paths => discover::paths_cmd(&platform, root.json),
+        Command_::Install => update::install(platform),
+        Command_::Update { channel } => update::update(platform, channel.as_deref()),
+        Command_::Uninstall { purge } => update::uninstall(platform, purge),
+        Command_::Up => lifecycle::up(platform, cfg),
+        Command_::Ensure => lifecycle::ensure(platform, cfg),
+        Command_::Down => lifecycle::down(platform),
+        Command_::Restart => lifecycle::restart(platform, cfg),
+        Command_::Build { profile } => build_cmd(platform, profile.as_deref()),
+        Command_::Status => lifecycle::status(platform, root.json),
+        Command_::Wait { timeout } => lifecycle::wait(platform, timeout),
+        Command_::Health => discover::health(platform, root.json),
+        Command_::Doctor => doctor::run(platform, root.json),
+        Command_::Info => discover::info(platform, root.json),
+        Command_::Paths => discover::paths_cmd(platform, root.json),
         Command_::Env { action } => {
-            discover::env_cmd(&platform, matches!(action, Some(EnvAction::Export)))
+            discover::env_cmd(platform, matches!(action, Some(EnvAction::Export)))
         }
-        Command_::Discover => discover::discover(&platform, root.json),
-        Command_::Inspect => discover::inspect(&platform, root.json),
+        Command_::Discover => discover::discover(platform, root.json),
+        Command_::Inspect => discover::inspect(platform, root.json),
         Command_::Version => version_cmd(root.json),
-        Command_::Mcp { action } => match action {
-            McpAction::Start => mcp::start(&platform),
-            McpAction::Stop => mcp::stop(&platform),
-            McpAction::Restart => mcp::restart(&platform),
-            McpAction::Status => mcp::status(&platform, root.json),
-            McpAction::Build { dry_run } => mcp::build(&platform, dry_run),
-            McpAction::Install {
-                apps,
-                skills,
-                exclude,
-                no_skills,
-                dry_run,
-            } => mcp::install(
-                &platform,
-                &mcp::InstallOpts {
-                    apps: mcp::parse_csv_list(apps.as_deref()),
-                    skills: mcp::parse_csv_list(skills.as_deref()),
-                    exclude: mcp::parse_csv_list(exclude.as_deref()).unwrap_or_default(),
-                    no_skills,
-                    dry_run,
-                },
-            ),
-            McpAction::Update {
-                apps,
-                skills,
-                exclude,
-                no_skills,
-                dry_run,
-            } => mcp::update(
-                &platform,
-                &mcp::InstallOpts {
-                    apps: mcp::parse_csv_list(apps.as_deref()),
-                    skills: mcp::parse_csv_list(skills.as_deref()),
-                    exclude: mcp::parse_csv_list(exclude.as_deref()).unwrap_or_default(),
-                    no_skills,
-                    dry_run,
-                },
-            ),
-            McpAction::Uninstall {
-                apps,
-                skills,
-                exclude,
-                no_skills,
-                dry_run,
-            } => mcp::uninstall(
-                &platform,
-                &mcp::InstallOpts {
-                    apps: mcp::parse_csv_list(apps.as_deref()),
-                    skills: mcp::parse_csv_list(skills.as_deref()),
-                    exclude: mcp::parse_csv_list(exclude.as_deref()).unwrap_or_default(),
-                    no_skills,
-                    dry_run,
-                },
-            ),
-            McpAction::Verify => mcp::verify(&platform, root.json),
-            McpAction::List => mcp::list(&platform, root.json),
-        },
-        Command_::Skills { action } => match action {
-            SkillsAction::List => skills::list(&platform, root.json),
-            SkillsAction::Inspect { id } => skills::inspect(&platform, &id, root.json),
-            SkillsAction::Validate => skills::validate(&platform, root.json),
-            SkillsAction::Status => skills::status(&platform, root.json),
-        },
-        Command_::Context { action } => match action {
-            ContextAction::Add { name, files } => context::add(&name, &files, root.json),
-            ContextAction::Remove { name, yes } => context::remove(&name, yes, root.json),
-            ContextAction::List => context::list(root.json),
-            ContextAction::Show { name } => context::show(&name, root.json),
-        },
-        Command_::Assets { action } => match action {
-            AssetsAction::List => assets::list(&platform, root.json),
-            AssetsAction::Install { name } => assets::install(&name),
-            AssetsAction::Update { name } => assets::update(name.as_deref()),
-            AssetsAction::Remove { name } => assets::remove(&name),
-        },
-        Command_::Config { action } => config_cmd(&config_path, &mut cfg, action, root.json),
-        Command_::Api { method, params } => {
-            let params = match params {
-                Some(raw) => Some(serde_json::from_str(&raw).map_err(|e| Error::Usage(e.to_string()))?),
-                None => None,
-            };
-            let value = client::call(&platform, &method, params)?;
-            crate::output::emit_json(&value)
-        }
+        Command_::Mcp { action } => dispatch_mcp(platform, action, root.json),
+        Command_::Skills { action } => dispatch_skills(platform, action, root.json),
+        Command_::Context { action } => dispatch_context(action, root.json),
+        Command_::Assets { action } => dispatch_assets(platform, action, root.json),
+        Command_::Config { action } => config_cmd::config_cmd(config_path, cfg, action, root.json),
+        Command_::Api { method, params } => dispatch_api(platform, method, params),
         Command_::Dev { action } => match action {
-            DevAction::Init { path, no_link } => dev_init(&config_path, &mut cfg, path, !no_link),
+            DevAction::Init { path, no_link } => dev_init(config_path, cfg, path, !no_link),
         },
-        Command_::Link { path } => link_cmd(path.as_deref(), &cfg),
-        Command_::Shell => shell_cmd(&platform),
+        Command_::Link { path } => link_cmd(path.as_deref(), cfg),
+        Command_::Shell => shell_cmd(platform),
         Command_::Reset { target } => Err(Error::NotImplemented(format!(
             "vdctl reset {target} is not implemented yet"
         ))),
     }
+}
+
+fn build_cmd(platform: &resolve::Platform, profile: Option<&str>) -> Result<(), Error> {
+    let root = platform.workspace.as_ref().ok_or_else(|| {
+        Error::Message("build requires workspace mode (run from repo or set workspace=)".into())
+    })?;
+    let build = if let Some(raw) = profile {
+        config::BuildProfile::parse(raw).ok_or_else(|| {
+            Error::Usage(format!(
+                "invalid --profile {raw} (expected debug|dev|release|prod)"
+            ))
+        })?
+    } else {
+        platform.build
+    };
+    resolve::build_workspace(root, build)
+}
+
+fn mcp_opts(
+    apps: Option<String>,
+    skills: Option<String>,
+    exclude: Option<String>,
+    no_skills: bool,
+    dry_run: bool,
+) -> mcp::InstallOpts {
+    mcp::InstallOpts {
+        apps: mcp::parse_csv_list(apps.as_deref()),
+        skills: mcp::parse_csv_list(skills.as_deref()),
+        exclude: mcp::parse_csv_list(exclude.as_deref()).unwrap_or_default(),
+        no_skills,
+        dry_run,
+    }
+}
+
+fn dispatch_mcp(platform: &resolve::Platform, action: McpAction, json: bool) -> Result<(), Error> {
+    match action {
+        McpAction::Start => mcp::start(platform),
+        McpAction::Stop => mcp::stop(platform),
+        McpAction::Restart => mcp::restart(platform),
+        McpAction::Status => mcp::status(platform, json),
+        McpAction::Build { dry_run } => mcp::build(platform, dry_run),
+        McpAction::Install {
+            apps,
+            skills,
+            exclude,
+            no_skills,
+            dry_run,
+        } => mcp::install(
+            platform,
+            &mcp_opts(apps, skills, exclude, no_skills, dry_run),
+        ),
+        McpAction::Update {
+            apps,
+            skills,
+            exclude,
+            no_skills,
+            dry_run,
+        } => mcp::update(
+            platform,
+            &mcp_opts(apps, skills, exclude, no_skills, dry_run),
+        ),
+        McpAction::Uninstall {
+            apps,
+            skills,
+            exclude,
+            no_skills,
+            dry_run,
+        } => mcp::uninstall(
+            platform,
+            &mcp_opts(apps, skills, exclude, no_skills, dry_run),
+        ),
+        McpAction::Verify => mcp::verify(platform, json),
+        McpAction::List => mcp::list(platform, json),
+    }
+}
+
+fn dispatch_skills(
+    platform: &resolve::Platform,
+    action: SkillsAction,
+    json: bool,
+) -> Result<(), Error> {
+    match action {
+        SkillsAction::List => skills::list(platform, json),
+        SkillsAction::Inspect { id } => skills::inspect(platform, &id, json),
+        SkillsAction::Validate => skills::validate(platform, json),
+        SkillsAction::Status => skills::status(platform, json),
+    }
+}
+
+fn dispatch_context(action: ContextAction, json: bool) -> Result<(), Error> {
+    match action {
+        ContextAction::Add { name, files } => context::add(&name, &files, json),
+        ContextAction::Remove { name, yes } => context::remove(&name, yes, json),
+        ContextAction::List => context::list(json),
+        ContextAction::Show { name } => context::show(&name, json),
+    }
+}
+
+fn dispatch_assets(
+    platform: &resolve::Platform,
+    action: AssetsAction,
+    json: bool,
+) -> Result<(), Error> {
+    match action {
+        AssetsAction::List => assets::list(platform, json),
+        AssetsAction::Install { name } => assets::install(&name),
+        AssetsAction::Update { name } => assets::update(name.as_deref()),
+        AssetsAction::Remove { name } => assets::remove(&name),
+    }
+}
+
+fn dispatch_api(
+    platform: &resolve::Platform,
+    method: String,
+    params: Option<String>,
+) -> Result<(), Error> {
+    let params = match params {
+        Some(raw) => Some(serde_json::from_str(&raw).map_err(|e| Error::Usage(e.to_string()))?),
+        None => None,
+    };
+    let value = client::call(platform, &method, params)?;
+    crate::output::emit_json(&value)
 }
 
 fn apply_overrides(cfg: &mut PlatformConfig, root: &Root) {
@@ -512,96 +555,6 @@ fn version_cmd(json: bool) -> Result<(), Error> {
     })
 }
 
-fn config_cmd(
-    path: &Path,
-    cfg: &mut PlatformConfig,
-    action: ConfigAction,
-    json: bool,
-) -> Result<(), Error> {
-    match action {
-        ConfigAction::Path => {
-            println!("{}", path.display());
-            Ok(())
-        }
-        ConfigAction::List => {
-            let value = json!({
-                "workspace": cfg.workspace.as_ref().map(|p| p.display().to_string()),
-                "build": cfg.build.as_str(),
-                "auto_build": cfg.auto_build.as_str(),
-                "auto_start_mcp": cfg.auto_start_mcp,
-                "transport": cfg.transport,
-                "tcp": cfg.tcp,
-                "http": cfg.http,
-                "socket": cfg.socket.as_ref().map(|p| p.display().to_string()),
-                "data_dir": cfg.data_dir.as_ref().map(|p| p.display().to_string()),
-            });
-            crate::output::emit_value(json, value, |v| {
-                println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
-            })
-        }
-        ConfigAction::Get { key, global } => {
-            if is_fix_ai_backend_key(&key) {
-                let provider_path = provider_config_path(global)?;
-                let Some(v) = vd_providers::get_fix_ai_backend(&provider_path)
-                    .map_err(Error::Message)?
-                else {
-                    return Err(Error::Usage(format!("unknown or unset key: {key}")));
-                };
-                println!("{v}");
-                return Ok(());
-            }
-            if let Some((provider, field)) = parse_provider_key(&key) {
-                let provider_path = provider_config_path(global)?;
-                let v = vd_providers::get_field(&provider_path, provider, field)
-                    .map_err(Error::Message)?;
-                let Some(v) = v else {
-                    return Err(Error::Usage(format!("unknown or unset key: {key}")));
-                };
-                let shown = if field == "api_key" { vd_providers::mask_secret(&v) } else { v };
-                println!("{shown}");
-                return Ok(());
-            }
-            let Some(v) = config::get(cfg, &key) else {
-                return Err(Error::Usage(format!("unknown or unset key: {key}")));
-            };
-            println!("{v}");
-            Ok(())
-        }
-        ConfigAction::Set { key, value, global } => {
-            if is_fix_ai_backend_key(&key) {
-                let provider_path = provider_config_path(global)?;
-                vd_providers::set_fix_ai_backend(&provider_path, &value)
-                    .map_err(Error::Message)?;
-                return Ok(());
-            }
-            if let Some((provider, field)) = parse_provider_key(&key) {
-                let provider_path = provider_config_path(global)?;
-                vd_providers::set_field(&provider_path, provider, field, &value)
-                    .map_err(Error::Message)?;
-                return Ok(());
-            }
-            config::set(cfg, &key, &value).map_err(Error::Usage)?;
-            config::save(path, cfg).map_err(Error::Message)?;
-            Ok(())
-        }
-        ConfigAction::Edit => {
-            let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".into());
-            if !path.exists() {
-                config::save(path, cfg).map_err(Error::Message)?;
-            }
-            let status = Command::new(editor)
-                .arg(path)
-                .status()
-                .map_err(|e| Error::Message(e.to_string()))?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(Error::Message(format!("editor exited with {status}")))
-            }
-        }
-    }
-}
-
 fn dev_init(
     path: &Path,
     cfg: &mut PlatformConfig,
@@ -612,9 +565,7 @@ fn dev_init(
         p
     } else {
         let cwd = std::env::current_dir().map_err(|e| Error::Message(e.to_string()))?;
-        resolve::detect(cfg)?
-            .workspace
-            .unwrap_or(cwd)
+        resolve::detect(cfg)?.workspace.unwrap_or(cwd)
     };
     if !ws.join("Cargo.toml").is_file() {
         return Err(Error::Usage(format!(
@@ -646,7 +597,8 @@ fn link_cmd(workspace: Option<&Path>, cfg: &PlatformConfig) -> Result<(), Error>
 
     for (i, &binary) in LINKED_BINARIES.iter().enumerate() {
         let mandatory = i == 0;
-        let source = crate::link::resolve_binary_source(binary, ws.as_deref(), Some(cfg.build.as_str()));
+        let source =
+            crate::link::resolve_binary_source(binary, ws.as_deref(), Some(cfg.build.as_str()));
         match crate::link::link_binary(&source, binary) {
             Ok(result) => {
                 if result.changed {
@@ -660,7 +612,7 @@ fn link_cmd(workspace: Option<&Path>, cfg: &PlatformConfig) -> Result<(), Error>
                 }
             }
             Err(e) if mandatory => return Err(e),
-            Err(e) => eprintln!("Skipped {}: {}", binary, e),
+            Err(e) => eprintln!("Skipped {binary}: {e}"),
         }
     }
 

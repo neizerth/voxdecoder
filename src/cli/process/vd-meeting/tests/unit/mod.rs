@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![allow(
     clippy::default_trait_access,
     clippy::needless_collect,

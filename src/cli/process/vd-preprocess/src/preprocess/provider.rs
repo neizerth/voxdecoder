@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
+use super::ffmpeg_args::ffmpeg_args;
 use super::filter::FilterSpec;
 use super::PreprocessError;
 
@@ -72,7 +73,7 @@ fn find_ffmpeg() -> Result<PathBuf, PreprocessError> {
 }
 
 /// Best-effort ffmpeg path for duration probing (may be missing).
-pub(crate) fn find_ffmpeg_for_probe() -> Option<PathBuf> {
+pub fn find_ffmpeg_for_probe() -> Option<PathBuf> {
     find_ffmpeg().ok()
 }
 
@@ -219,7 +220,10 @@ pub fn apply_ffmpeg(
     if !status.success() {
         let detail = compact_tool_output(&err_tail);
         return Err(PreprocessError::Other(if detail.is_empty() {
-            format!("ffmpeg failed ({status}) for operation {}", filter.operation)
+            format!(
+                "ffmpeg failed ({status}) for operation {}",
+                filter.operation
+            )
         } else {
             format!(
                 "ffmpeg failed ({status}) for operation {}: {detail}",
@@ -234,7 +238,7 @@ pub fn apply_ffmpeg(
 }
 
 /// Keep a short, MCP-safe snippet: drop ffmpeg progress spam, prefer trailing lines.
-pub(crate) fn compact_tool_output(raw: &str) -> String {
+pub fn compact_tool_output(raw: &str) -> String {
     const MAX: usize = 1200;
     let cleaned = raw.replace('\r', "\n");
     let mut lines: Vec<&str> = cleaned
@@ -279,181 +283,6 @@ pub fn ffmpeg_argv_for_plan(
     ffmpeg_args(filter, input, output)
 }
 
-fn ffmpeg_args(
-    filter: &FilterSpec,
-    input: &Path,
-    output: &Path,
-) -> Result<Vec<String>, PreprocessError> {
-    let mut args = vec![
-        "-y".into(),
-        "-i".into(),
-        input.display().to_string(),
-    ];
-    match filter.operation.as_str() {
-        "extract-audio" => {
-            // Drop video; write PCM WAV (output path should use .wav).
-            args.extend([
-                "-vn".into(),
-                "-acodec".into(),
-                "pcm_s16le".into(),
-                "-f".into(),
-                "wav".into(),
-            ]);
-        }
-        "convert" => {
-            // container/codec from extension; leave ffmpeg defaults
-        }
-        "resample" => {
-            let rate = param_u32(filter, "rate").unwrap_or(16_000);
-            args.extend(["-ar".into(), rate.to_string()]);
-        }
-        "mono" => {
-            args.extend(["-ac".into(), "1".into()]);
-        }
-        "stereo" => {
-            args.extend(["-ac".into(), "2".into()]);
-        }
-        "normalize" => {
-            args.extend(["-af".into(), "loudnorm".into()]);
-        }
-        "denoise" | "enhance" => {
-            args.extend(["-af".into(), "afftdn".into()]);
-        }
-        "highpass" => {
-            let hz = param_u32(filter, "cutoff_hz").unwrap_or(80);
-            args.extend(["-af".into(), format!("highpass=f={hz}")]);
-        }
-        "lowpass" => {
-            let hz = param_u32(filter, "cutoff_hz").unwrap_or(8000);
-            args.extend(["-af".into(), format!("lowpass=f={hz}")]);
-        }
-        "compressor" => {
-            args.extend(["-af".into(), "acompressor".into()]);
-        }
-        "speed" => {
-            let factor = param_f64(filter, "factor").unwrap_or(1.0);
-            let af = atempo_filtergraph(factor)?;
-            args.extend(["-af".into(), af]);
-        }
-        "trim-silence" => {
-            let min_d = param_str(filter, "min_duration").unwrap_or_else(|| "0.5".into());
-            // silenceremove start+stop; min_duration loosely mapped
-            args.extend([
-                "-af".into(),
-                format!("silenceremove=start_periods=1:start_silence={min_d}:stop_periods=1:stop_silence={min_d}"),
-            ]);
-        }
-        "trim" => {
-            if let Some(ss) = param_str(filter, "from").or_else(|| param_str(filter, "start")) {
-                args.extend(["-ss".into(), ss]);
-            }
-            if let Some(to) = param_str(filter, "to").or_else(|| param_str(filter, "end")) {
-                args.extend(["-to".into(), to]);
-            }
-        }
-        "pad-start" => {
-            let sec = param_f64(filter, "duration_sec").ok_or_else(|| {
-                PreprocessError::Usage("pad-start requires duration_sec".into())
-            })?;
-            if !sec.is_finite() || sec < 0.0 {
-                return Err(PreprocessError::Usage(format!(
-                    "pad-start duration_sec must be >= 0 (got {sec})"
-                )));
-            }
-            let ms = (sec * 1000.0).round().max(0.0) as u64;
-            args.extend(["-af".into(), format!("adelay=delays={ms}:all=1")]);
-        }
-        "pad-end" => {
-            let sec = param_f64(filter, "duration_sec").ok_or_else(|| {
-                PreprocessError::Usage("pad-end requires duration_sec".into())
-            })?;
-            if !sec.is_finite() || sec < 0.0 {
-                return Err(PreprocessError::Usage(format!(
-                    "pad-end duration_sec must be >= 0 (got {sec})"
-                )));
-            }
-            args.extend(["-af".into(), format!("apad=pad_dur={sec}")]);
-        }
-        "chunk" => {
-            return Err(PreprocessError::Usage(
-                "chunk is reserved (multi-output); not implemented yet".into(),
-            ));
-        }
-        "split-channels" | "merge-channels" => {
-            return Err(PreprocessError::Usage(format!(
-                "{} not implemented in ffmpeg backend yet",
-                filter.operation
-            )));
-        }
-        other => {
-            return Err(PreprocessError::Usage(format!(
-                "ffmpeg does not support operation: {other}"
-            )));
-        }
-    }
-    args.push(output.display().to_string());
-    Ok(args)
-}
-
-/// ffmpeg `atempo` accepts ~0.5..=2.0 per stage; chain stages for 0.25..=4.0.
-fn atempo_filtergraph(factor: f64) -> Result<String, PreprocessError> {
-    const MIN: f64 = 0.25;
-    const MAX: f64 = 4.0;
-    const STAGE_MIN: f64 = 0.5;
-    const STAGE_MAX: f64 = 2.0;
-
-    if !factor.is_finite() || !(MIN..=MAX).contains(&factor) {
-        return Err(PreprocessError::Usage(format!(
-            "speed factor must be between {MIN} and {MAX} (got {factor})"
-        )));
-    }
-    if (factor - 1.0).abs() < 1e-9 {
-        return Ok("atempo=1.0".into());
-    }
-
-    let mut remaining = factor;
-    let mut stages = Vec::new();
-    while remaining > STAGE_MAX + 1e-9 {
-        stages.push(STAGE_MAX);
-        remaining /= STAGE_MAX;
-    }
-    while remaining < STAGE_MIN - 1e-9 {
-        stages.push(STAGE_MIN);
-        remaining /= STAGE_MIN;
-    }
-    stages.push(remaining);
-
-    Ok(stages
-        .into_iter()
-        .map(|s| format!("atempo={s}"))
-        .collect::<Vec<_>>()
-        .join(","))
-}
-
-fn param_str(filter: &FilterSpec, key: &str) -> Option<String> {
-    filter.params.get(key).and_then(|v| match v {
-        serde_json::Value::String(s) => Some(s.clone()),
-        serde_json::Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    })
-}
-
-fn param_u32(filter: &FilterSpec, key: &str) -> Option<u32> {
-    filter.params.get(key).and_then(|v| match v {
-        serde_json::Value::Number(n) => n.as_u64().map(|u| u as u32),
-        serde_json::Value::String(s) => s.parse().ok(),
-        _ => None,
-    })
-}
-
-fn param_f64(filter: &FilterSpec, key: &str) -> Option<f64> {
-    filter.params.get(key).and_then(|v| match v {
-        serde_json::Value::Number(n) => n.as_f64(),
-        serde_json::Value::String(s) => s.parse().ok(),
-        _ => None,
-    })
-}
-
 /// Describe planned argv without requiring binary (dry-run when ffmpeg absent still useful for stub).
 pub fn describe_step(
     filter: &FilterSpec,
@@ -463,7 +292,10 @@ pub fn describe_step(
     let mut m = BTreeMap::new();
     m.insert("provider".into(), serde_json::json!(filter.provider));
     m.insert("operation".into(), serde_json::json!(filter.operation));
-    m.insert("input".into(), serde_json::json!(input.display().to_string()));
+    m.insert(
+        "input".into(),
+        serde_json::json!(input.display().to_string()),
+    );
     m.insert(
         "output".into(),
         serde_json::json!(output.display().to_string()),
@@ -483,70 +315,5 @@ pub fn describe_step(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    fn speed_filter(factor: f64) -> FilterSpec {
-        let mut params = BTreeMap::new();
-        params.insert("factor".into(), serde_json::json!(factor));
-        FilterSpec {
-            operation: "speed".into(),
-            provider: "ffmpeg".into(),
-            params,
-        }
-    }
-
-    #[test]
-    fn atempo_within_single_stage() {
-        assert_eq!(atempo_filtergraph(1.25).unwrap(), "atempo=1.25");
-        assert_eq!(atempo_filtergraph(2.0).unwrap(), "atempo=2");
-    }
-
-    #[test]
-    fn atempo_chains_above_2() {
-        assert_eq!(atempo_filtergraph(4.0).unwrap(), "atempo=2,atempo=2");
-        assert_eq!(atempo_filtergraph(3.0).unwrap(), "atempo=2,atempo=1.5");
-        assert_eq!(atempo_filtergraph(2.5).unwrap(), "atempo=2,atempo=1.25");
-    }
-
-    #[test]
-    fn atempo_rejects_out_of_range() {
-        assert!(atempo_filtergraph(0.1).is_err());
-        assert!(atempo_filtergraph(4.1).is_err());
-    }
-
-    #[test]
-    fn ffmpeg_argv_embeds_chained_atempo() {
-        let argv = ffmpeg_argv_for_plan(
-            &speed_filter(3.5),
-            Path::new("in.wav"),
-            Path::new("out.wav"),
-        )
-        .unwrap();
-        let af = argv
-            .windows(2)
-            .find(|w| w[0] == "-af")
-            .map(|w| w[1].as_str())
-            .unwrap();
-        assert_eq!(af, "atempo=2,atempo=1.75");
-    }
-
-    #[test]
-    fn compact_tool_output_keeps_tail_error() {
-        let raw = "\
-ffmpeg version 8.0 Copyright (c) 2000-2025\n\
-  built with Apple clang\n\
-size=     768KiB time=00:02:13.16 bitrate=  47.2kbits/s speed= 264x\r\
-size=    1536KiB time=00:04:27.87 bitrate=  47.0kbits/s speed= 265x\r\
-[in#0 @ 0x1] Error opening input: No such file or directory\n\
-Error opening input file /tmp/.vd-preprocess-3-trim-silence.tmp.mp3.\n\
-Error opening input files: No such file or directory\n";
-        let out = compact_tool_output(raw);
-        assert!(out.contains("No such file or directory"));
-        assert!(out.contains("trim-silence"));
-        assert!(!out.contains("ffmpeg version"));
-        assert!(!out.contains("size="));
-        assert!(out.len() < 800);
-    }
-}
+#[path = "provider_tests.rs"]
+mod tests;

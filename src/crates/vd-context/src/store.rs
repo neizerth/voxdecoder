@@ -68,6 +68,7 @@ fn io(path: &Path, e: std::io::Error) -> ContextError {
 }
 
 /// Ingest `files` into the (created-if-missing) Context named `name`.
+///
 /// Existing files of the same on-disk name are overwritten; term glossaries
 /// merge (last-wins, matching `vd-fix-terms`'s own `--terms` semantics)
 /// rather than being replaced wholesale.

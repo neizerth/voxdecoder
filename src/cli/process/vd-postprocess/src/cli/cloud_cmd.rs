@@ -13,10 +13,12 @@ fn exit_code_for(err: &PostprocessError) -> u8 {
 }
 
 pub fn execute(args: CloudArgs) -> Result<(), CliError> {
-    let prompts_dir = args
-        .prompts
-        .clone()
-        .unwrap_or_else(|| args.input.parent().unwrap_or_else(|| std::path::Path::new(".")).join("prompts"));
+    let prompts_dir = args.prompts.clone().unwrap_or_else(|| {
+        args.input
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("prompts")
+    });
 
     let outcome = run_cloud_postprocess(&args.input, &prompts_dir, args.working_dir.as_deref())
         .map_err(|e| CliError::with_code(exit_code_for(&e), e.to_string()))?;

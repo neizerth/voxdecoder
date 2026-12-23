@@ -29,11 +29,17 @@ use super::dispatch;
 use super::rpc::{Id, Request as RpcRequest, Response as RpcResponse};
 
 pub mod pb {
+    #![allow(
+        clippy::derive_partial_eq_without_eq,
+        clippy::too_many_lines,
+        clippy::must_use_candidate,
+        clippy::missing_const_for_fn
+    )]
     tonic::include_proto!("voxdecoder.runtime.v1");
 }
 
-use pb::execution_service_server::{ExecutionService, ExecutionServiceServer};
 use pb::event_service_server::{EventService, EventServiceServer};
+use pb::execution_service_server::{ExecutionService, ExecutionServiceServer};
 use pb::operator_service_server::{OperatorService, OperatorServiceServer};
 use pb::planning_service_server::{PlanningService, PlanningServiceServer};
 use pb::{Empty, Event, HealthResponse, JobId, JobView, JsonBody, ListJobsResponse};
@@ -84,7 +90,7 @@ pub fn serve(bind: &str, engine: Engine, stop: Arc<AtomicBool>) -> Result<(), St
     })
 }
 
-fn rpc_json(engine: &Engine, method: &str, params: Option<Value>) -> Result<Value, Status> {
+fn rpc_json(engine: &Engine, method: &str, params: Option<Value>) -> Result<Value, Box<Status>> {
     let req = RpcRequest::call(Id::number(1), method, params);
     match dispatch::handle(engine, req) {
         Some(RpcResponse {
@@ -92,23 +98,23 @@ fn rpc_json(engine: &Engine, method: &str, params: Option<Value>) -> Result<Valu
         }) => Ok(v),
         Some(RpcResponse {
             error: Some(err), ..
-        }) => Err(Status::internal(err.message)),
-        Some(_) => Err(Status::internal("empty response")),
-        None => Err(Status::internal("notification-only")),
+        }) => Err(Box::new(Status::internal(err.message))),
+        Some(_) => Err(Box::new(Status::internal("empty response"))),
+        None => Err(Box::new(Status::internal("notification-only"))),
     }
 }
 
-fn json_ok(v: Value) -> Result<Response<JsonBody>, Status> {
+fn json_ok(v: Value) -> Result<Response<JsonBody>, Box<Status>> {
     Ok(Response::new(JsonBody {
         json: serde_json::to_string(&v).unwrap_or_else(|_| "{}".into()),
     }))
 }
 
-fn parse_body(body: &JsonBody) -> Result<Value, Status> {
+fn parse_body(body: &JsonBody) -> Result<Value, Box<Status>> {
     if body.json.trim().is_empty() {
         return Ok(json!({}));
     }
-    serde_json::from_str(&body.json).map_err(|e| Status::invalid_argument(e.to_string()))
+    serde_json::from_str(&body.json).map_err(|e| Box::new(Status::invalid_argument(e.to_string())))
 }
 
 fn engine_status(e: impl ToString) -> Status {
@@ -131,27 +137,30 @@ impl OperatorService for GrpcState {
     }
 
     async fn live(&self, _: Request<Empty>) -> Result<Response<JsonBody>, Status> {
-        json_ok(json!({"ok": true}))
+        json_ok(json!({"ok": true})).map_err(|e| *e)
     }
 
     async fn doctor(&self, _: Request<Empty>) -> Result<Response<JsonBody>, Status> {
         let health = self.engine.health_json();
-        let info = rpc_json(&self.engine, "server.info", None)?;
-        json_ok(json!({"health": health, "server_info": info}))
+        let info = rpc_json(&self.engine, "server.info", None).map_err(|e| *e)?;
+        json_ok(json!({"health": health, "server_info": info})).map_err(|e| *e)
     }
 
     async fn server_info(&self, _: Request<Empty>) -> Result<Response<JsonBody>, Status> {
-        json_ok(rpc_json(&self.engine, "server.info", None)?)
+        json_ok(rpc_json(&self.engine, "server.info", None).map_err(|e| *e)?).map_err(|e| *e)
     }
 }
 
 impl GrpcState {
     fn health_pb(&self) -> HealthResponse {
         let v = self.engine.health_json();
-        let workers = v.get("workers").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let workers = v
+            .get("workers")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0) as u32;
         let workers_busy = v
             .get("workers_busy")
-            .and_then(|x| x.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .unwrap_or(0) as u32;
         let data_dir = v
             .get("data_dir")
@@ -166,21 +175,22 @@ impl GrpcState {
 #[tonic::async_trait]
 impl PlanningService for GrpcState {
     async fn plan_audio(&self, req: Request<JsonBody>) -> Result<Response<JsonBody>, Status> {
-        let params = parse_body(req.get_ref())?;
-        json_ok(rpc_json(&self.engine, "plan.audio", Some(params))?)
+        let params = parse_body(req.get_ref()).map_err(|e| *e)?;
+        json_ok(rpc_json(&self.engine, "plan.audio", Some(params)).map_err(|e| *e)?).map_err(|e| *e)
     }
 
     async fn plan_meeting(&self, req: Request<JsonBody>) -> Result<Response<JsonBody>, Status> {
-        let params = parse_body(req.get_ref())?;
-        json_ok(rpc_json(&self.engine, "plan.meeting", Some(params))?)
+        let params = parse_body(req.get_ref()).map_err(|e| *e)?;
+        json_ok(rpc_json(&self.engine, "plan.meeting", Some(params)).map_err(|e| *e)?)
+            .map_err(|e| *e)
     }
 }
 
 #[tonic::async_trait]
 impl ExecutionService for GrpcState {
     async fn submit_job(&self, req: Request<JsonBody>) -> Result<Response<JsonBody>, Status> {
-        let params = parse_body(req.get_ref())?;
-        json_ok(rpc_json(&self.engine, "job.submit", Some(params))?)
+        let params = parse_body(req.get_ref()).map_err(|e| *e)?;
+        json_ok(rpc_json(&self.engine, "job.submit", Some(params)).map_err(|e| *e)?).map_err(|e| *e)
     }
 
     async fn list_jobs(&self, _: Request<Empty>) -> Result<Response<ListJobsResponse>, Status> {

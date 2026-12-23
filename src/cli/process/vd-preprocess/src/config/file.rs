@@ -12,13 +12,11 @@ pub fn load(path: &Path) -> Result<FileConfig, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let value: toml::Value = toml::from_str(&text).map_err(|e| e.to_string())?;
     let table = value.as_table().cloned().unwrap_or_default();
-    let provider = table
-        .get("provider")
-        .and_then(|v| {
-            v.as_str()
-                .map(str::to_string)
-                .or_else(|| v.as_table()?.get("type")?.as_str().map(str::to_string))
-        });
+    let provider = table.get("provider").and_then(|v| {
+        v.as_str()
+            .map(str::to_string)
+            .or_else(|| v.as_table()?.get("type")?.as_str().map(str::to_string))
+    });
     Ok(FileConfig {
         provider,
         progress: table

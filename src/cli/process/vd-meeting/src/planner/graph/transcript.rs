@@ -19,47 +19,47 @@ pub fn append_branch(
     let bid = &src.branch_id;
     let media = media_input_ref(steps, src, options, pads)?;
 
-    let tid = format!("{bid}.transcript");
-    let mut t = Step::new(Capability::Transcribe);
-    t.id = Some(tid.clone());
-    t.input = Some(media);
-    t.options = transcribe_options(options);
-    steps.push(t);
+    let transcript_id = format!("{bid}.transcript");
+    let mut transcribe = Step::new(Capability::Transcribe);
+    transcribe.id = Some(transcript_id.clone());
+    transcribe.input = Some(media);
+    transcribe.options = transcribe_options(options);
+    steps.push(transcribe);
 
-    let cased = format!("{bid}.cased");
-    let mut c = Step::new(Capability::FixCasing);
-    c.id = Some(cased.clone());
-    c.inputs = vec![tid];
-    c.options = overwrite_opt(options);
-    steps.push(c);
+    let cased_id = format!("{bid}.cased");
+    let mut casing = Step::new(Capability::FixCasing);
+    casing.id = Some(cased_id.clone());
+    casing.inputs = vec![transcript_id];
+    casing.options = overwrite_opt(options);
+    steps.push(casing);
 
-    let asr = format!("{bid}.asr");
-    let mut a = Step::new(Capability::FixAsr);
-    a.id = Some(asr.clone());
-    a.inputs = vec![cased];
-    a.options = overwrite_opt(options);
-    steps.push(a);
+    let asr_id = format!("{bid}.asr");
+    let mut asr = Step::new(Capability::FixAsr);
+    asr.id = Some(asr_id.clone());
+    asr.inputs = vec![cased_id];
+    asr.options = overwrite_opt(options);
+    steps.push(asr);
 
-    let disfluency = format!("{bid}.disfluency");
-    let mut d = Step::new(Capability::FixDisfluency);
-    d.id = Some(disfluency.clone());
-    d.inputs = vec![asr];
-    d.options = overwrite_opt(options);
-    steps.push(d);
+    let disfluency_id = format!("{bid}.disfluency");
+    let mut disfluency = Step::new(Capability::FixDisfluency);
+    disfluency.id = Some(disfluency_id.clone());
+    disfluency.inputs = vec![asr_id];
+    disfluency.options = overwrite_opt(options);
+    steps.push(disfluency);
 
-    let terms = format!("{bid}.terms");
-    let mut f = Step::new(Capability::FixTerms);
-    f.id = Some(terms.clone());
-    f.inputs = vec![disfluency];
-    f.options = overwrite_opt(options);
-    steps.push(f);
+    let terms_id = format!("{bid}.terms");
+    let mut terms = Step::new(Capability::FixTerms);
+    terms.id = Some(terms_id.clone());
+    terms.inputs = vec![disfluency_id];
+    terms.options = overwrite_opt(options);
+    steps.push(terms);
 
-    let text = format!("{bid}.text");
+    let text_id = format!("{bid}.text");
     let mut layout = Step::new(Capability::FixLayout);
-    layout.id = Some(text.clone());
-    layout.inputs = vec![terms];
+    layout.id = Some(text_id.clone());
+    layout.inputs = vec![terms_id];
     layout.options = overwrite_opt(options);
     steps.push(layout);
 
-    Ok(text)
+    Ok(text_id)
 }

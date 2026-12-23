@@ -1,5 +1,6 @@
 //! Unit tests for the MCP gateway.
 
+#![cfg(test)]
 use vd_mcp::config::GatewayConfig;
 use vd_mcp::mcp::tools;
 

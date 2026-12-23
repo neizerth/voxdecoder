@@ -11,7 +11,7 @@ pub mod run;
 pub mod status;
 
 pub use artifact::{
-    AudioRef, BackendInfo, Embeddings, SpeakerEmbedding, SpeakerId, SpeakerTimeline, Segment,
+    AudioRef, BackendInfo, Embeddings, Segment, SpeakerEmbedding, SpeakerId, SpeakerTimeline,
 };
 pub use backend::{BackendSpec, DiarizeError, DiarizeRequest};
 pub use run::diarize;

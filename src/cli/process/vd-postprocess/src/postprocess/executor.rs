@@ -1,6 +1,6 @@
 //! Plan and execute postprocess requests.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::recipe::{self, GraphNode, InputRef, RecipeDoc, RecipeOutput};
 use super::result::{DerivedArtifact, PostprocessResult, RecipeResult};
 use super::runner::{self, RunnerSpec};
+use super::topo::topo_sort_nodes;
 use super::PostprocessError;
 
 /// Named input binding: resolved filesystem path (+ optional artifact id).
@@ -109,10 +110,7 @@ pub fn plan(req: &PostprocessRequest) -> Result<ExecutionPlan, PostprocessError>
         return Err(PostprocessError::Usage("no inputs specified".into()));
     }
 
-    let output_dir = req
-        .output_dir
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("."));
+    let output_dir = req.output_dir.clone().unwrap_or_else(|| PathBuf::from("."));
 
     let mut nodes = Vec::new();
     let mut all_outputs = Vec::new();
@@ -173,8 +171,7 @@ fn plan_recipe(
         };
         let mut outputs = Vec::new();
         for o in node_outputs_decl {
-            let path =
-                recipe::resolve_output_path(&o.resolved_path_pattern(), output_dir, &vars);
+            let path = recipe::resolve_output_path(&o.resolved_path_pattern(), output_dir, &vars);
             let ao = ArtifactOutput {
                 artifact: o.artifact.clone(),
                 path,
@@ -444,64 +441,6 @@ fn plan_node_id(recipe_id: Option<&str>, node_id: &str, multi_recipe: bool) -> S
     node_id.to_string()
 }
 
-fn topo_sort_nodes(graph: &[GraphNode]) -> Result<Vec<&GraphNode>, PostprocessError> {
-    let id_set: HashSet<&str> = graph.iter().map(|n| n.id.as_str()).collect();
-    let mut indeg: HashMap<&str, usize> = HashMap::new();
-    let mut adj: HashMap<&str, Vec<&str>> = HashMap::new();
-    for n in graph {
-        indeg.entry(n.id.as_str()).or_insert(0);
-        for dep in &n.needs {
-            if !id_set.contains(dep.as_str()) {
-                return Err(PostprocessError::Usage(format!(
-                    "unknown needs '{dep}' on node '{}'",
-                    n.id
-                )));
-            }
-            *indeg.entry(n.id.as_str()).or_insert(0) += 1;
-            adj.entry(dep.as_str()).or_default().push(n.id.as_str());
-        }
-    }
-    let mut q: VecDeque<&str> = indeg
-        .iter()
-        .filter(|(_, d)| **d == 0)
-        .map(|(k, _)| *k)
-        .collect();
-    // Stable: sort roots by original order
-    let order_index: HashMap<&str, usize> = graph
-        .iter()
-        .enumerate()
-        .map(|(i, n)| (n.id.as_str(), i))
-        .collect();
-    let mut q_vec: Vec<&str> = std::mem::take(&mut q).into_iter().collect();
-    q_vec.sort_by_key(|id| order_index.get(id).copied().unwrap_or(0));
-    q.extend(q_vec);
-
-    let mut out = Vec::with_capacity(graph.len());
-    let by_id: HashMap<&str, &GraphNode> = graph.iter().map(|n| (n.id.as_str(), n)).collect();
-    while let Some(id) = q.pop_front() {
-        out.push(*by_id.get(id).unwrap());
-        if let Some(nexts) = adj.get(id) {
-            let mut ready = Vec::new();
-            for n in nexts {
-                if let Some(d) = indeg.get_mut(n) {
-                    *d -= 1;
-                    if *d == 0 {
-                        ready.push(*n);
-                    }
-                }
-            }
-            ready.sort_by_key(|id| order_index.get(id).copied().unwrap_or(0));
-            q.extend(ready);
-        }
-    }
-    if out.len() != graph.len() {
-        return Err(PostprocessError::Usage(
-            "recipe graph has a cycle".into(),
-        ));
-    }
-    Ok(out)
-}
-
 fn validate_job_inputs(
     doc: &RecipeDoc,
     inputs: &BTreeMap<String, ArtifactBinding>,
@@ -530,7 +469,6 @@ fn read_input(path: &Path) -> Result<String, PostprocessError> {
     if path.is_dir() {
         return Ok(format!("(directory {})", path.display()));
     }
-    fs::read_to_string(path).map_err(|e| {
-        PostprocessError::NotFound(format!("{}: {e}", path.display()))
-    })
+    fs::read_to_string(path)
+        .map_err(|e| PostprocessError::NotFound(format!("{}: {e}", path.display())))
 }

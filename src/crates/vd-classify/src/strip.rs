@@ -67,7 +67,10 @@ mod tests {
         // filesystem APIs hand back from a directory scan. Must equal the NFC form so
         // downstream lookups (is_mix_token / infer_gender) match.
         let nfd_name: String = "Николай".nfd().collect();
-        assert_ne!(nfd_name, "Николай", "test fixture should actually be NFD-decomposed");
+        assert_ne!(
+            nfd_name, "Николай",
+            "test fixture should actually be NFD-decomposed"
+        );
         assert_eq!(strip_basename_noise(&nfd_name), "Николай");
     }
 }

@@ -12,7 +12,7 @@ fn stub_full_import() {
         provider: Some("stub".into()),
         subtitles: SubtitlePolicy::Prefer,
         metadata_only: false,
-        output_dir: out.clone(),
+        output_dir: out,
         overwrite: true,
     })
     .unwrap();

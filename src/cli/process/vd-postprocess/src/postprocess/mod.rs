@@ -5,6 +5,7 @@ pub mod recipe;
 mod executor;
 mod result;
 mod runner;
+mod topo;
 
 pub use executor::{
     execute, execute_with_progress, plan, ArtifactBinding, ArtifactOutput, ExecutionNode,

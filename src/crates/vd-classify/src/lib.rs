@@ -27,8 +27,8 @@ pub use strip::strip_basename_noise;
 /// Check if a file has a recognized media extension.
 pub fn is_media_file(path: &std::path::Path) -> bool {
     const MEDIA_EXTS: &[&str] = &[
-        "wav", "mp3", "m4a", "ogg", "opus", "flac", "aac", "wma", "aiff", "mp4", "mkv",
-        "mov", "webm", "avi", "flv", "mpeg", "mpg",
+        "wav", "mp3", "m4a", "ogg", "opus", "flac", "aac", "wma", "aiff", "mp4", "mkv", "mov",
+        "webm", "avi", "flv", "mpeg", "mpg",
     ];
 
     path.extension()
@@ -51,9 +51,11 @@ pub enum Role {
     Participant,
 }
 
-/// One file's proposed classification — what `vd-meeting --interactive` (Decision D) shows
-/// the user before they accept/edit/drop it, and what `plan.classify` / `classify_meeting_inputs`
-/// (ADR 0017 Decision H) return over the wire.
+/// One file's proposed classification.
+///
+/// What `vd-meeting --interactive` (Decision D) shows the user before they accept/edit/drop
+/// it, and what `plan.classify` / `classify_meeting_inputs` (ADR 0017 Decision H) return
+/// over the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassifiedInput {
     pub path: PathBuf,

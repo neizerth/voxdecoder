@@ -75,14 +75,6 @@ fn json_requires_dry_run() {
 
 #[test]
 fn timemap_and_no_timemap_conflict() {
-    let err = parse(&[
-        "run",
-        "-i",
-        "a.txt",
-        "--timemap",
-        "x.json",
-        "--no-timemap",
-    ])
-    .unwrap_err();
+    let err = parse(&["run", "-i", "a.txt", "--timemap", "x.json", "--no-timemap"]).unwrap_err();
     assert_eq!(err.exit_code(), 2);
 }

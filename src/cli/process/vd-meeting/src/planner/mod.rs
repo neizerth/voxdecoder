@@ -5,6 +5,7 @@ mod artifacts;
 mod graph;
 mod materialize;
 mod normalize;
+mod normalize_input;
 mod submit;
 
 use std::path::PathBuf;

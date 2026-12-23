@@ -195,10 +195,7 @@ impl Rule for DropCommaBeforeTerminal {
         let mut hits = Vec::new();
         let mut i = 0;
         while i < chars.len() {
-            if chars[i] == ','
-                && i + 1 < chars.len()
-                && matches!(chars[i + 1], '.' | '!' | '?')
-            {
+            if chars[i] == ',' && i + 1 < chars.len() && matches!(chars[i + 1], '.' | '!' | '?') {
                 hits.push(hit(
                     "punctuation:comma-before-terminal",
                     format!(",{}", chars[i + 1]),

@@ -1,9 +1,13 @@
-//! Split long transcripts into speaker-turn packs so the model never sees a
-//! whole meeting at once (that reliably collapses into a meta-summary).
+//! Split long transcripts into speaker-turn packs.
+//!
+//! The model never sees a whole meeting at once (that reliably collapses
+//! into a meta-summary).
 
-/// Soft budget per Ollama request. Sized for a typical local 4k-context Ollama
-/// serve (`-c 4096`): prompt + chunk + rewrite must fit without context-shift
-/// thrashing. Bigger packs make the model summarize and/or crawl for hours.
+/// Soft budget per Ollama request.
+///
+/// Sized for a typical local 4k-context Ollama serve (`-c 4096`): prompt +
+/// chunk + rewrite must fit without context-shift thrashing. Bigger packs
+/// make the model summarize and/or crawl for hours.
 pub const DEFAULT_MAX_CHARS: usize = 1_400;
 
 /// Reject model output shorter than this fraction of the chunk — filler
@@ -23,7 +27,9 @@ pub fn split_turns(transcript: &str) -> Vec<Turn> {
 
     for line in transcript.split_inclusive('\n') {
         if is_speaker_header_line(line.trim_end_matches(['\r', '\n'])) && !cur.is_empty() {
-            turns.push(Turn { text: std::mem::take(&mut cur) });
+            turns.push(Turn {
+                text: std::mem::take(&mut cur),
+            });
         }
         cur.push_str(line);
     }
@@ -282,7 +288,6 @@ fn has_empty_turn_body(text: &str) -> bool {
 }
 
 fn looks_like_meta_summary(text: &str) -> bool {
-    let lower = text.to_lowercase();
     const SMELLS: &[&str] = &[
         "данный текст представляет",
         "этот текст представляет",
@@ -296,6 +301,7 @@ fn looks_like_meta_summary(text: &str) -> bool {
         "внесённые изменения",
         "список изменений",
     ];
+    let lower = text.to_lowercase();
     if SMELLS.iter().any(|s| lower.contains(s)) {
         return true;
     }
@@ -338,12 +344,15 @@ mod tests {
 
     #[test]
     fn oversized_paragraph_splits_on_sentence_boundaries() {
-        let long_sentence_run = "Это предложение номер один. ".repeat(10)
-            + &"Это предложение номер два. ".repeat(10);
+        let long_sentence_run =
+            "Это предложение номер один. ".repeat(10) + &"Это предложение номер два. ".repeat(10);
         let turn = format!("**Николай**\n{long_sentence_run}\n");
         let turns = split_turns(&turn);
         let chunks = pack_chunks(&turns, 200);
-        assert!(chunks.len() > 1, "expected multiple chunks for oversized turn");
+        assert!(
+            chunks.len() > 1,
+            "expected multiple chunks for oversized turn"
+        );
         for c in &chunks {
             let trimmed = c.trim();
             if trimmed.is_empty() {
@@ -351,7 +360,10 @@ mod tests {
             }
             // Each piece (after stripping any header line) ends at a sentence
             // boundary, never mid-sentence.
-            let body = trimmed.strip_prefix("**Николай**").unwrap_or(trimmed).trim();
+            let body = trimmed
+                .strip_prefix("**Николай**")
+                .unwrap_or(trimmed)
+                .trim();
             if !body.is_empty() {
                 assert!(
                     body.ends_with('.') || body.ends_with('!') || body.ends_with('?'),
@@ -377,7 +389,10 @@ mod tests {
         let turns = split_turns("**А**\naaaa\n\n**Б**\nbbbb\n\n**В**\ncccc\n");
         let chunks = pack_chunks(&turns, 20);
         assert!(chunks.len() >= 2);
-        assert_eq!(chunks.concat(), turns.iter().map(|t| t.text.as_str()).collect::<String>());
+        assert_eq!(
+            chunks.concat(),
+            turns.iter().map(|t| t.text.as_str()).collect::<String>()
+        );
     }
 
     #[test]

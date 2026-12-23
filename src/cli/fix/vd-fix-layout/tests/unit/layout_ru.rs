@@ -1,12 +1,13 @@
 //! Russian layout; lexical content unchanged.
 
 use tempfile::TempDir;
-use vd_fix_layout::layout::{LayoutFixer, LayoutLoadOptions};
 use vd_fix_layout::layout::signals::lexical_tokens;
+use vd_fix_layout::layout::{LayoutFixer, LayoutLoadOptions};
 use vd_fix_layout::types::{FixOptions, Language, ParagraphDensity};
 
+#[cfg(test)]
 fn fixer(density: ParagraphDensity) -> (TempDir, LayoutFixer) {
-    let dir = TempDir::new().unwrap();
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("tempdir: {e}"));
     let fixer = LayoutFixer::load(LayoutLoadOptions {
         language: Language::Ru,
         models_dir: dir.path().to_path_buf(),
@@ -14,7 +15,7 @@ fn fixer(density: ParagraphDensity) -> (TempDir, LayoutFixer) {
         use_timemap: false,
         timemap: None,
     })
-    .unwrap();
+    .unwrap_or_else(|e| panic!("layout load: {e}"));
     (dir, fixer)
 }
 

@@ -52,12 +52,7 @@ fn pad_start_known_in_catalog() {
         provider: None,
         operation: None,
         r#type: Some("pad-start".into()),
-        params: [(
-            "duration_sec".into(),
-            serde_json::json!(3.0),
-        )]
-        .into_iter()
-        .collect(),
+        params: std::iter::once(("duration_sec".into(), serde_json::json!(3.0))).collect(),
     }];
     let specs = expand_and_validate(raw, "ffmpeg").unwrap();
     assert_eq!(specs[0].operation, "pad-start");

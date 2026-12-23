@@ -1,8 +1,8 @@
 //! Commands for `vd-postprocess`.
-
 mod cloud_cmd;
 mod config_cmd;
 mod run;
+mod run_helpers;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;

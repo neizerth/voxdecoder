@@ -24,11 +24,8 @@ pub fn apply(text: &str) -> String {
 }
 
 fn strip_trailing_newline(line: &str) -> (bool, &str) {
-    if let Some(b) = line.strip_suffix('\n') {
-        (true, b.strip_suffix('\r').unwrap_or(b))
-    } else {
-        (false, line)
-    }
+    line.strip_suffix('\n')
+        .map_or((false, line), |b| (true, b.strip_suffix('\r').unwrap_or(b)))
 }
 
 fn is_speaker_header(line: &str) -> bool {
@@ -41,7 +38,10 @@ fn is_sentence_punct(c: char) -> bool {
 }
 
 fn is_hesitation_base(c: char) -> bool {
-    matches!(c.to_lowercase().next().unwrap_or('\0'), 'э' | 'е' | 'а' | 'м')
+    matches!(
+        c.to_lowercase().next().unwrap_or('\0'),
+        'э' | 'е' | 'а' | 'м'
+    )
 }
 
 /// `э-э`, `э-э-э`, `Э-ээ`, `а-а-а`, `м-м-м`, bare `эээ` / `ммм`.
@@ -184,8 +184,7 @@ fn tidy_spaces(text: &str) -> String {
             prev_space = false;
         }
     }
-    out.trim_end_matches(|c: char| c == ' ' || c == '\t')
-        .to_string()
+    out.trim_end_matches([' ', '\t']).to_string()
 }
 
 fn capitalize_sentences(text: &str) -> String {

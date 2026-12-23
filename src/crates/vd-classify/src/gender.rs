@@ -52,43 +52,109 @@ pub fn infer_gender(given_name: &str) -> Option<Gender> {
 
 fn is_female_russian(name: &str) -> bool {
     const FEMALE: &[&str] = &[
-        "мария", "нина", "галина", "елена", "ольга", "анна", "таня", "юлия", "софья",
-        "наталья", "людмила", "ирина", "виктория", "алиса", "наталия", "яна", "дарья",
-        "полина", "татьяна", "валентина", "маргарита", "светлана", "евгения", "станислава",
+        "мария",
+        "нина",
+        "галина",
+        "елена",
+        "ольга",
+        "анна",
+        "таня",
+        "юлия",
+        "софья",
+        "наталья",
+        "людмила",
+        "ирина",
+        "виктория",
+        "алиса",
+        "наталия",
+        "яна",
+        "дарья",
+        "полина",
+        "татьяна",
+        "валентина",
+        "маргарита",
+        "светлана",
+        "евгения",
+        "станислава",
     ];
     FEMALE.contains(&name)
 }
 
 fn is_male_russian(name: &str) -> bool {
     const MALE: &[&str] = &[
-        "игорь", "владимир", "иван", "сергей", "алексей", "петр", "павел", "михаил",
-        "виктор", "дмитрий", "степан", "константин", "юрий", "борис", "александр",
-        "николай", "артем", "андрей", "василий", "владислав", "григорий", "денис",
-        "евгений", "илья", "кирилл", "леонид", "максим", "станислав", "сергей", "юрий",
+        "игорь",
+        "владимир",
+        "иван",
+        "сергей",
+        "алексей",
+        "петр",
+        "павел",
+        "михаил",
+        "виктор",
+        "дмитрий",
+        "степан",
+        "константин",
+        "юрий",
+        "борис",
+        "александр",
+        "николай",
+        "артем",
+        "андрей",
+        "василий",
+        "владислав",
+        "григорий",
+        "денис",
+        "евгений",
+        "илья",
+        "кирилл",
+        "леонид",
+        "максим",
+        "станислав",
+        "сергей",
+        "юрий",
     ];
     MALE.contains(&name)
 }
 
-/// Guess gender by Russian given-name suffix when [`infer_gender`]'s explicit lookup lists
-/// don't cover the name. Unlike `infer_gender`, this is a heuristic, not a confident match —
-/// callers must surface it to the user for confirmation (e.g. the `--interactive` wizard),
-/// never apply it silently.
+/// Guess gender by Russian given-name suffix.
+///
+/// Used when [`infer_gender`]'s explicit lookup lists don't cover the name. Unlike
+/// `infer_gender`, this is a heuristic, not a confident match — callers must surface it to
+/// the user for confirmation (e.g. the `--interactive` wizard), never apply it silently.
 ///
 /// Rule: names ending in `-а`/`-я` are female in Russian, with a fixed set of well-known male
 /// exceptions (`Никита`, `Илья` is already in the confident list, `Кузьма`, `Фома`, `Савва`,
 /// diminutives like `Лёва`/`Дима`/`Гоша` etc.). Anything else (consonant endings, `-ь`,
 /// non-Cyrillic) returns `None` — no guess, not even a weak one.
 pub fn guess_gender_by_suffix(given_name: &str) -> Option<Gender> {
+    const MALE_EXCEPTIONS: &[&str] = &[
+        "никита",
+        "кузьма",
+        "кузя",
+        "фома",
+        "савва",
+        "лёва",
+        "лева",
+        "дима",
+        "гоша",
+        "жора",
+        "вова",
+        "вася",
+        "петя",
+        "костя",
+        "толя",
+        "боря",
+        "гриша",
+        "юра",
+        "серёжа",
+        "сережа",
+        "коля",
+        "ваня",
+    ];
     if given_name.is_empty() {
         return None;
     }
     let lower = given_name.to_lowercase();
-
-    const MALE_EXCEPTIONS: &[&str] = &[
-        "никита", "кузьма", "кузя", "фома", "савва", "лёва", "лева", "дима", "гоша", "жора",
-        "вова", "вася", "петя", "костя", "толя", "боря", "гриша", "юра", "серёжа", "сережа",
-        "коля", "ваня",
-    ];
     if MALE_EXCEPTIONS.contains(&lower.as_str()) {
         return Some(Gender::Male);
     }
@@ -101,25 +167,85 @@ pub fn guess_gender_by_suffix(given_name: &str) -> Option<Gender> {
     }
 }
 
-fn lookup_english(name: &str) -> Option<Gender> {
-    const FEMALE: &[&str] = &[
-        "mary", "susan", "karen", "nancy", "lisa", "betty", "margaret", "sandra", "ashley",
-        "dorothy", "catherine", "elizabeth", "anna", "deborah", "jessica", "sarah", "joyce",
-        "diane", "virginia", "joyce", "victoria", "grace", "barbara", "ruth", "ann",
-        "christine", "janet", "catherine", "maria", "heather", "charlotte", "alice",
-        "helen", "edith", "rose", "jean", "diane", "julie", "joyce",
-    ];
-    const MALE: &[&str] = &[
-        "john", "michael", "david", "james", "robert", "richard", "thomas", "charles",
-        "peter", "paul", "daniel", "george", "steven", "edward", "brian", "ronald", "anthony",
-        "frank", "ryan", "gary", "nicholas", "eric", "jonathan", "stephen", "larry", "justin",
-        "scott", "brandon", "benjamin", "samuel", "raymond", "gregory", "alexander", "arthur",
-    ];
+const ENGLISH_FEMALE: &[&str] = &[
+    "mary",
+    "susan",
+    "karen",
+    "nancy",
+    "lisa",
+    "betty",
+    "margaret",
+    "sandra",
+    "ashley",
+    "dorothy",
+    "catherine",
+    "elizabeth",
+    "anna",
+    "deborah",
+    "jessica",
+    "sarah",
+    "joyce",
+    "diane",
+    "virginia",
+    "victoria",
+    "grace",
+    "barbara",
+    "ruth",
+    "ann",
+    "christine",
+    "janet",
+    "maria",
+    "heather",
+    "charlotte",
+    "alice",
+    "helen",
+    "edith",
+    "rose",
+    "jean",
+    "julie",
+];
+const ENGLISH_MALE: &[&str] = &[
+    "john",
+    "michael",
+    "david",
+    "james",
+    "robert",
+    "richard",
+    "thomas",
+    "charles",
+    "peter",
+    "paul",
+    "daniel",
+    "george",
+    "steven",
+    "edward",
+    "brian",
+    "ronald",
+    "anthony",
+    "frank",
+    "ryan",
+    "gary",
+    "nicholas",
+    "eric",
+    "jonathan",
+    "stephen",
+    "larry",
+    "justin",
+    "scott",
+    "brandon",
+    "benjamin",
+    "samuel",
+    "raymond",
+    "gregory",
+    "alexander",
+    "arthur",
+];
 
-    if FEMALE.contains(&name) {
+fn lookup_english(name: &str) -> Option<Gender> {
+    if ENGLISH_FEMALE.contains(&name) {
         return Some(Gender::Female);
     }
-    if MALE.contains(&name) {
+    if ENGLISH_MALE.contains(&name) {
         return Some(Gender::Male);
     }
     None

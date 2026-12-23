@@ -42,12 +42,10 @@ fn effective_language(language: Language) -> Language {
 /// `normalize` path — `restore_asr` strips affix punctuation and re-predicts
 /// only a small trail set, which destroys commas/periods/dashes.
 fn looks_like_raw_asr(text: &str) -> bool {
-    if text.chars().any(|ch| {
-        matches!(
-            ch,
-            '"' | '«' | '»' | '“' | '”' | '„' | '—' | '–'
-        )
-    }) {
+    if text
+        .chars()
+        .any(|ch| matches!(ch, '"' | '«' | '»' | '“' | '”' | '„' | '—' | '–'))
+    {
         return false;
     }
 

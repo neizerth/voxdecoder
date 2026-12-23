@@ -27,8 +27,10 @@ fn sample_job() -> Job {
 }
 
 fn start_engine(dir: &std::path::Path) -> Engine {
-    let mut cfg = ServerConfig::default();
-    cfg.workers = 0; // never actually run the job — cancel() is enough to reach terminal
+    let cfg = ServerConfig {
+        workers: 0, // never actually run the job — cancel() is enough to reach terminal
+        ..ServerConfig::default()
+    };
     Engine::start(dir.to_path_buf(), cfg).unwrap()
 }
 

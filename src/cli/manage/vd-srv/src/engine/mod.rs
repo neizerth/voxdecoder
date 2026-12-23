@@ -197,11 +197,7 @@ impl Engine {
             if !matches!(n.status, NodeStatus::Ready | NodeStatus::Pending) {
                 return false;
             }
-            if let Some(id) = step_id {
-                n.id == id
-            } else {
-                n.capability == capability
-            }
+            step_id.map_or_else(|| n.capability == capability, |id| n.id == id)
         })?;
         node.status = NodeStatus::Running;
         node.started_at = Some(now_rfc3339());
@@ -304,12 +300,11 @@ impl Engine {
         let candidates: Vec<JobRecord> = jobs
             .into_iter()
             .filter(|j| j.status.is_terminal() && statuses.contains(&j.status))
-            .filter(|j| match older_than_secs {
-                None => true,
-                Some(min_age) => {
+            .filter(|j| {
+                older_than_secs.is_none_or(|min_age| {
                     let ts = j.finished_at.as_deref().unwrap_or(j.created_at.as_str());
                     parse_epoch_secs(ts).is_some_and(|epoch| now - epoch >= min_age as f64)
-                }
+                })
             })
             .collect();
 
@@ -420,7 +415,7 @@ impl Engine {
             .unwrap_or_else(|panic| {
                 let msg = panic
                     .downcast_ref::<&str>()
-                    .map(|s| s.to_string())
+                    .map(std::string::ToString::to_string)
                     .or_else(|| panic.downcast_ref::<String>().cloned())
                     .unwrap_or_else(|| "worker thread panicked".to_string());
                 Err(format!("internal error (panic): {msg}"))
@@ -563,7 +558,7 @@ fn merge_progress_snapshot(job_dir: &Path, rec: &mut JobRecord) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) else {
         return;
     };
-    if let Some(p) = v.get("percent").and_then(|x| x.as_u64()) {
+    if let Some(p) = v.get("percent").and_then(serde_json::Value::as_u64) {
         rec.progress = Some(p.min(100) as u8);
     }
     if let Some(ph) = v.get("phase").and_then(|x| x.as_str()) {
@@ -576,12 +571,9 @@ fn merge_progress_snapshot(job_dir: &Path, rec: &mut JobRecord) {
     // that absence must clear the previous step's numbers here too, or a
     // node with zero ticks of its own keeps showing whatever the last
     // ticking node left behind — including a now-meaningless, frozen ETA.
-    rec.processed = v.get("processed").and_then(|x| x.as_u64());
-    rec.total = v.get("total").and_then(|x| x.as_u64());
-    rec.unit = v
-        .get("unit")
-        .and_then(|x| x.as_str())
-        .map(str::to_string);
+    rec.processed = v.get("processed").and_then(serde_json::Value::as_u64);
+    rec.total = v.get("total").and_then(serde_json::Value::as_u64);
+    rec.unit = v.get("unit").and_then(|x| x.as_str()).map(str::to_string);
 }
 
 fn write_metrics(job_dir: &Path, report: &vd_pipeline::ExecutionReport) -> Result<(), String> {

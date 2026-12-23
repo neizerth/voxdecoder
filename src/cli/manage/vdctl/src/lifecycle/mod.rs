@@ -46,7 +46,8 @@ fn start_runtime(platform: &Platform, config: &PlatformConfig) -> Result<(), Err
         )));
     }
 
-    fs::create_dir_all(platform.data_dir.join("vdctl")).map_err(|e| Error::Message(e.to_string()))?;
+    fs::create_dir_all(platform.data_dir.join("vdctl"))
+        .map_err(|e| Error::Message(e.to_string()))?;
     let log_path = paths::runtime_log_path(&platform.data_dir);
     let log = fs::OpenOptions::new()
         .create(true)

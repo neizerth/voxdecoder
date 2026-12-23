@@ -23,11 +23,7 @@ fn run_writes_fixed_txt() {
     let input = dir.path().join("meeting.txt");
     fs::write(&input, "мы деплоим на кубернетис").unwrap();
     let terms = dir.path().join("terms.yaml");
-    fs::write(
-        &terms,
-        "canonical: Kubernetes\nvariants:\n  - кубернетис\n",
-    )
-    .unwrap();
+    fs::write(&terms, "canonical: Kubernetes\nvariants:\n  - кубернетис\n").unwrap();
     let cfg = dir.path().join("config.toml");
 
     let mut cmd = bin();
@@ -102,7 +98,11 @@ fn defaults_terms_to_dot_voxdecoder() {
     fs::write(&input, "hello").unwrap();
     let assets = dir.path().join(".voxdecoder");
     fs::create_dir(&assets).unwrap();
-    fs::write(assets.join("terms.yml"), "version: 1\nentries: []\nforms: []\n").unwrap();
+    fs::write(
+        assets.join("terms.yml"),
+        "version: 1\nentries: []\nforms: []\n",
+    )
+    .unwrap();
     let cfg = dir.path().join("config.toml");
 
     let mut cmd = bin();
@@ -122,7 +122,11 @@ fn no_context_suppresses_autodiscovered_terms() {
     fs::write(&input, "hello").unwrap();
     let assets = dir.path().join(".voxdecoder");
     fs::create_dir(&assets).unwrap();
-    fs::write(assets.join("terms.yml"), "version: 1\nentries: []\nforms: []\n").unwrap();
+    fs::write(
+        assets.join("terms.yml"),
+        "version: 1\nentries: []\nforms: []\n",
+    )
+    .unwrap();
     let cfg = dir.path().join("config.toml");
 
     let mut cmd = bin();

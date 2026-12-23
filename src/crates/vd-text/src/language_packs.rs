@@ -24,9 +24,9 @@ impl std::str::FromStr for Language {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "builtin" => Ok(Language::Builtin),
-            "ru" | "russian" => Ok(Language::Russian),
-            "en" | "english" => Ok(Language::English),
+            "builtin" => Ok(Self::Builtin),
+            "ru" | "russian" => Ok(Self::Russian),
+            "en" | "english" => Ok(Self::English),
             other => Err(LanguagePackError::UnknownLanguage(other.to_string())),
         }
     }
@@ -35,9 +35,9 @@ impl std::str::FromStr for Language {
 impl std::fmt::Display for Language {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Language::Builtin => write!(f, "builtin"),
-            Language::Russian => write!(f, "ru"),
-            Language::English => write!(f, "en"),
+            Self::Builtin => write!(f, "builtin"),
+            Self::Russian => write!(f, "ru"),
+            Self::English => write!(f, "en"),
         }
     }
 }
@@ -70,13 +70,11 @@ impl LanguagePack {
         let mut engine = Self::builtin();
 
         // Russian fillers (filler words)
-        let ru_fillers = [
-            "эээ", "ммм", "ээ", "угу", "ага", "типа", "как бы", "вроде",
-        ];
+        let ru_fillers = ["эээ", "ммм", "ээ", "угу", "ага", "типа", "как бы", "вроде"];
 
         for filler in &ru_fillers {
             engine.add_rule(Rule {
-                id: format!("ru-filler-{}", filler),
+                id: format!("ru-filler-{filler}"),
                 confidence: "certain".to_string(),
                 when: Condition::Token {
                     value: filler.to_string(),
@@ -90,7 +88,7 @@ impl LanguagePack {
 
         for marker in ru_markers {
             engine.add_rule(Rule {
-                id: format!("ru-discourse-{}", marker),
+                id: format!("ru-discourse-{marker}"),
                 confidence: "likely".to_string(),
                 when: Condition::Token {
                     value: marker.to_string(),
@@ -108,12 +106,19 @@ impl LanguagePack {
 
         // English fillers
         let en_fillers = [
-            "um", "uh", "uhh", "umm", "ummm", "like", "you know", "basically",
+            "um",
+            "uh",
+            "uhh",
+            "umm",
+            "ummm",
+            "like",
+            "you know",
+            "basically",
         ];
 
         for filler in &en_fillers {
             engine.add_rule(Rule {
-                id: format!("en-filler-{}", filler),
+                id: format!("en-filler-{filler}"),
                 confidence: "certain".to_string(),
                 when: Condition::Token {
                     value: filler.to_string(),

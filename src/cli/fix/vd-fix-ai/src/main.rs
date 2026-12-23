@@ -24,18 +24,16 @@ fn hardcoded_model_for(backend: &str) -> &'static str {
     }
 }
 
-/// CLI `--backend` > `fix_ai.backend` in config > hardcoded openai.
 fn resolve_backend(cli_backend: Option<&str>, working_dir: Option<&std::path::Path>) -> String {
     if let Some(raw) = cli_backend {
         return canonicalize_fix_ai_backend(raw).to_string();
     }
-    match load_providers(working_dir) {
-        Ok(file) => resolve_fix_ai_backend_from(&file),
-        Err(_) => DEFAULT_FIX_AI_BACKEND.to_string(),
-    }
+    load_providers(working_dir).map_or_else(
+        |_| DEFAULT_FIX_AI_BACKEND.to_string(),
+        |file| resolve_fix_ai_backend_from(&file),
+    )
 }
 
-/// CLI `--model` > `providers.<backend>.model` > hardcoded default.
 fn resolve_model(
     cli_model: Option<&str>,
     backend: &str,
@@ -74,68 +72,24 @@ fn main() -> std::process::ExitCode {
     let backend_name = resolve_backend(cli.backend.as_deref(), working_dir.as_deref());
     let model = resolve_model(cli.model.as_deref(), &backend_name, working_dir.as_deref());
     let host = cli.host.clone().unwrap_or_else(|| {
-        // CLI omit → providers.ollama.url / options.host → localhost default.
-        OllamaClient::from_config(working_dir.as_deref()).host().to_string()
+        OllamaClient::from_config(working_dir.as_deref())
+            .host()
+            .to_string()
     });
 
     if cli.dry_run {
-        let plan = serde_json::json!({
-            "input": cli.input.display().to_string(),
-            "output": cli.output.as_ref().map(|p| p.display().to_string())
-                .unwrap_or_else(|| vd_fix_ai::run::default_output_path(&cli.input).display().to_string()),
-            "strategies": cli.strategy,
-            "backend": backend_name,
-            "model": model,
-            "host": if backend_name == "ollama" { Some(host.clone()) } else { None },
-            "overwrite": cli.overwrite,
-        });
-        if cli.json {
-            println!("{}", serde_json::to_string_pretty(&plan).unwrap());
-        } else {
-            println!(
-                "Input: {}\nOutput: {}\nStrategies: {}\nBackend: {}\nModel: {}\nOverwrite: {}",
-                plan["input"], plan["output"], plan["strategies"], plan["backend"], plan["model"],
-                plan["overwrite"]
-            );
-        }
-        return std::process::ExitCode::SUCCESS;
+        return print_dry_run(&cli, &backend_name, &model, &host);
     }
 
     if !cli.input.is_file() {
-        let err = vd_fix_ai::run::RunError::MissingInput(cli.input.clone());
+        let err = vd_fix_ai::run::RunError::MissingInput(cli.input);
         eprintln!("error: {err}");
         return std::process::ExitCode::from(err.exit_code());
     }
 
-    let backend = match backend_name.as_str() {
-        "ollama" => {
-            if cli.host.is_some() {
-                Backend::Ollama(OllamaClient::new(host))
-            } else {
-                Backend::Ollama(OllamaClient::from_config(working_dir.as_deref()))
-            }
-        }
-        "gigachat" => match GigaChatClient::from_config(working_dir.as_deref()) {
-            Ok(client) => Backend::GigaChat(client),
-            Err(err) => {
-                eprintln!("error: {err}");
-                return std::process::ExitCode::from(4);
-            }
-        },
-        "anthropic" => match AnthropicClient::from_config(working_dir.as_deref()) {
-            Ok(client) => Backend::Anthropic(client),
-            Err(err) => {
-                eprintln!("error: {err}");
-                return std::process::ExitCode::from(4);
-            }
-        },
-        _ => match OpenAiClient::from_config(working_dir.as_deref()) {
-            Ok(client) => Backend::OpenAi(client),
-            Err(err) => {
-                eprintln!("error: {err}");
-                return std::process::ExitCode::from(4);
-            }
-        },
+    let backend = match build_backend(&backend_name, &cli, &host, working_dir.as_deref()) {
+        Ok(backend) => backend,
+        Err(code) => return code,
     };
 
     let progress_mode = if cli.quiet {
@@ -191,5 +145,70 @@ fn main() -> std::process::ExitCode {
             eprintln!("error: {err}");
             std::process::ExitCode::from(err.exit_code())
         }
+    }
+}
+
+fn print_dry_run(cli: &Cli, backend_name: &str, model: &str, host: &str) -> std::process::ExitCode {
+    let plan = serde_json::json!({
+        "input": cli.input.display().to_string(),
+        "output": cli.output.as_ref().map(|p| p.display().to_string())
+            .unwrap_or_else(|| vd_fix_ai::run::default_output_path(&cli.input).display().to_string()),
+        "strategies": cli.strategy,
+        "backend": backend_name,
+        "model": model,
+        "host": if backend_name == "ollama" { Some(host.to_string()) } else { None },
+        "overwrite": cli.overwrite,
+    });
+    if cli.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&plan).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Input: {}\nOutput: {}\nStrategies: {}\nBackend: {}\nModel: {}\nOverwrite: {}",
+            plan["input"],
+            plan["output"],
+            plan["strategies"],
+            plan["backend"],
+            plan["model"],
+            plan["overwrite"]
+        );
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+fn build_backend(
+    backend_name: &str,
+    cli: &Cli,
+    host: &str,
+    working_dir: Option<&std::path::Path>,
+) -> Result<Backend, std::process::ExitCode> {
+    match backend_name {
+        "ollama" => {
+            if cli.host.is_some() {
+                Ok(Backend::Ollama(OllamaClient::new(host.to_string())))
+            } else {
+                Ok(Backend::Ollama(OllamaClient::from_config(working_dir)))
+            }
+        }
+        "gigachat" => GigaChatClient::from_config(working_dir)
+            .map(Backend::GigaChat)
+            .map_err(|err| {
+                eprintln!("error: {err}");
+                std::process::ExitCode::from(4)
+            }),
+        "anthropic" => AnthropicClient::from_config(working_dir)
+            .map(Backend::Anthropic)
+            .map_err(|err| {
+                eprintln!("error: {err}");
+                std::process::ExitCode::from(4)
+            }),
+        _ => OpenAiClient::from_config(working_dir)
+            .map(Backend::OpenAi)
+            .map_err(|err| {
+                eprintln!("error: {err}");
+                std::process::ExitCode::from(4)
+            }),
     }
 }

@@ -37,9 +37,7 @@ impl FileConfig {
                 .runner_type
                 .clone()
                 .unwrap_or_else(|| d.runner_type.to_string())),
-            "runner.model" | "provider.model" => {
-                Ok(self.runner_model.clone().unwrap_or_default())
-            }
+            "runner.model" | "provider.model" => Ok(self.runner_model.clone().unwrap_or_default()),
             "progress" => Ok(self
                 .progress
                 .clone()

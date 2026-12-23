@@ -1,5 +1,6 @@
 //! End-to-end MCP gateway against a live Runtime.
 
+#![cfg(test)]
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -21,8 +22,10 @@ fn initialize_and_process_audio_plan_only() {
     let sock = dir.path().join("srv.sock");
     fs::create_dir_all(&data).unwrap();
 
-    let mut cfg = ServerConfig::default();
-    cfg.workers = 1;
+    let cfg = ServerConfig {
+        workers: 1,
+        ..ServerConfig::default()
+    };
     let engine = Engine::start(data, cfg).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let endpoint = Endpoint::Uds(sock.clone());
@@ -34,8 +37,19 @@ fn initialize_and_process_audio_plan_only() {
     wait_for_socket(&sock);
 
     let client = RuntimeClient::new(endpoint);
+    assert_initialize(&client);
+    assert_tools(&client);
+    assert_plan_only_audio(&client);
+    assert_plan_only_meeting(&client);
+
+    stop.store(true, Ordering::SeqCst);
+    engine.stop();
+    let _ = handle.join();
+}
+
+fn assert_initialize(client: &RuntimeClient) {
     let init = protocol::handle(
-        &client,
+        client,
         json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -53,9 +67,11 @@ fn initialize_and_process_audio_plan_only() {
             .and_then(Value::as_str),
         Some("vd-mcp")
     );
+}
 
+fn assert_tools(client: &RuntimeClient) {
     let tools = protocol::handle(
-        &client,
+        client,
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
     )
     .unwrap();
@@ -68,20 +84,16 @@ fn initialize_and_process_audio_plan_only() {
         .collect();
     assert!(names.contains(&"process_audio"));
     assert!(names.contains(&"process_meeting"));
+}
 
+fn tool_payload(client: &RuntimeClient, id: u64, name: &str, arguments: Value) -> Value {
     let call = protocol::handle(
-        &client,
+        client,
         json!({
             "jsonrpc": "2.0",
-            "id": 3,
+            "id": id,
             "method": "tools/call",
-            "params": {
-                "name": "process_audio",
-                "arguments": {
-                    "audio": {"path": "/tmp/e2e-audio.wav"},
-                    "execute": false
-                }
-            }
+            "params": { "name": name, "arguments": arguments }
         }),
     )
     .unwrap();
@@ -89,46 +101,41 @@ fn initialize_and_process_audio_plan_only() {
         .pointer("/result/content/0/text")
         .and_then(Value::as_str)
         .unwrap();
-    let payload: Value = serde_json::from_str(text).unwrap();
+    serde_json::from_str(text).unwrap()
+}
+
+fn assert_plan_only_audio(client: &RuntimeClient) {
+    let payload = tool_payload(
+        client,
+        3,
+        "process_audio",
+        json!({
+            "audio": {"path": "/tmp/e2e-audio.wav"},
+            "execute": false
+        }),
+    );
     assert!(
         payload.get("job").is_some(),
         "expected plan-only job: {payload}"
     );
-    assert!(
-        payload.get("id").is_none(),
-        "execute:false must not submit"
-    );
+    assert!(payload.get("id").is_none(), "execute:false must not submit");
+}
 
-    let meeting = protocol::handle(
-        &client,
+fn assert_plan_only_meeting(client: &RuntimeClient) {
+    let meeting_payload = tool_payload(
+        client,
+        4,
+        "process_meeting",
         json!({
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "tools/call",
-            "params": {
-                "name": "process_meeting",
-                "arguments": {
-                    "audio": {"path": "/tmp/e2e-meeting.wav"},
-                    "working_dir": "/work",
-                    "execute": false
-                }
-            }
+            "audio": {"path": "/tmp/e2e-meeting.wav"},
+            "working_dir": "/work",
+            "execute": false
         }),
-    )
-    .unwrap();
-    let meeting_text = meeting
-        .pointer("/result/content/0/text")
-        .and_then(Value::as_str)
-        .unwrap();
-    let meeting_payload: Value = serde_json::from_str(meeting_text).unwrap();
+    );
     assert!(
         meeting_payload.get("job").is_some(),
         "expected meeting plan: {meeting_payload}"
     );
-
-    stop.store(true, Ordering::SeqCst);
-    engine.stop();
-    let _ = handle.join();
 }
 
 fn wait_for_socket(sock: &std::path::Path) {

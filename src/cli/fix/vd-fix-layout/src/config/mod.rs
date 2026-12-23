@@ -125,9 +125,7 @@ pub fn parse_layout_language(s: &str) -> Result<Language, String> {
         "ru" => Ok(Language::Ru),
         "en" => Ok(Language::En),
         "auto" => Ok(Language::Auto),
-        _ => Err(format!(
-            "invalid language: {s} (allowed: ru, en, auto)"
-        )),
+        _ => Err(format!("invalid language: {s} (allowed: ru, en, auto)")),
     }
 }
 

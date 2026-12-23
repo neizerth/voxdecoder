@@ -42,11 +42,7 @@ impl LayoutFixer {
             language,
             density: opts.density,
             lexicon,
-            timemap: if opts.use_timemap {
-                opts.timemap
-            } else {
-                None
-            },
+            timemap: if opts.use_timemap { opts.timemap } else { None },
         })
     }
 

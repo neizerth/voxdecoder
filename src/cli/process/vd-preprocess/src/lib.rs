@@ -7,8 +7,9 @@ pub mod preprocess;
 pub mod status;
 
 pub use preprocess::{
-    execute, plan, request_from_raw, ExecutionPlan, FilterSpec, MediaProviderSpec, PlannedFilter,
-    PreparedMedia, PreprocessError, PreprocessRequest, PreprocessResult, RawFilter,
+    execute, plan, provider_available_for_plan, request_from_raw, ExecutionPlan, FilterSpec,
+    MediaProviderSpec, PlannedFilter, PreparedMedia, PreprocessError, PreprocessRequest,
+    PreprocessResult, RawFilter,
 };
 
 pub use vd_artifact as artifact;

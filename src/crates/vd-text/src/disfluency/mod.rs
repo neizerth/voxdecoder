@@ -2,11 +2,11 @@
 //!
 //! Deterministic removal of speech artifacts without language models.
 
-pub mod dictionary;
-pub mod patterns;
 pub mod detector;
+pub mod dictionary;
 pub mod fixer;
+pub mod patterns;
 
+pub use detector::{ArtifactType, DisfluencyDetector, DisfluencyHit};
 pub use dictionary::DisfluencyDictionary;
-pub use detector::{DisfluencyDetector, DisfluencyHit, ArtifactType};
 pub use fixer::{DisfluencyFixer, Mode};

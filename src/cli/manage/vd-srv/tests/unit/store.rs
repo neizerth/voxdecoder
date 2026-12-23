@@ -63,62 +63,7 @@ fn remove_unknown_id_is_not_an_error() {
 fn parallel_meeting_branches_do_not_chain_depends_on() {
     let dir = TempDir::new().unwrap();
     let store = JobStore::open(dir.path()).unwrap();
-    let job = Job {
-        version: 1,
-        id: None,
-        name: Some("meeting".into()),
-        working_dir: Some(PathBuf::from("/work")),
-        input: JobInput {
-            audio: Some(PathBuf::from("igor.wav")),
-        },
-        context: Default::default(),
-        output: Default::default(),
-        continue_on_error: false,
-        max_parallel: Some(2),
-        resources: Default::default(),
-        steps: vec![WorkflowNode::parallel(vec![
-            WorkflowNode::sequence(vec![
-                Step {
-                    id: Some("igor.transcript".into()),
-                    input: Some("igor.wav".into()),
-                    ..Step::new(Capability::Transcribe)
-                }
-                .into(),
-                Step {
-                    id: Some("igor.cased".into()),
-                    inputs: vec!["igor.transcript".into()],
-                    ..Step::new(Capability::FixCasing)
-                }
-                .into(),
-                Step {
-                    id: Some("igor.text".into()),
-                    inputs: vec!["igor.cased".into()],
-                    ..Step::new(Capability::FixTerms)
-                }
-                .into(),
-            ]),
-            WorkflowNode::sequence(vec![
-                Step {
-                    id: Some("vladimir.transcript".into()),
-                    input: Some("vladimir.wav".into()),
-                    ..Step::new(Capability::Transcribe)
-                }
-                .into(),
-                Step {
-                    id: Some("vladimir.cased".into()),
-                    inputs: vec!["vladimir.transcript".into()],
-                    ..Step::new(Capability::FixCasing)
-                }
-                .into(),
-                Step {
-                    id: Some("vladimir.text".into()),
-                    inputs: vec!["vladimir.cased".into()],
-                    ..Step::new(Capability::FixTerms)
-                }
-                .into(),
-            ]),
-        ])],
-    };
+    let job = parallel_meeting_job();
     let rec = store
         .create(job, Priority::Normal, RestartPolicy::Resume)
         .unwrap();
@@ -150,4 +95,48 @@ fn parallel_meeting_branches_do_not_chain_depends_on() {
         vladimir_cased.depends_on,
         vec!["vladimir.transcript".to_string()]
     );
+}
+
+fn speaker_branch(name: &str) -> WorkflowNode {
+    WorkflowNode::sequence(vec![
+        Step {
+            id: Some(format!("{name}.transcript")),
+            input: Some(format!("{name}.wav")),
+            ..Step::new(Capability::Transcribe)
+        }
+        .into(),
+        Step {
+            id: Some(format!("{name}.cased")),
+            inputs: vec![format!("{name}.transcript")],
+            ..Step::new(Capability::FixCasing)
+        }
+        .into(),
+        Step {
+            id: Some(format!("{name}.text")),
+            inputs: vec![format!("{name}.cased")],
+            ..Step::new(Capability::FixTerms)
+        }
+        .into(),
+    ])
+}
+
+fn parallel_meeting_job() -> Job {
+    Job {
+        version: 1,
+        id: None,
+        name: Some("meeting".into()),
+        working_dir: Some(PathBuf::from("/work")),
+        input: JobInput {
+            audio: Some(PathBuf::from("igor.wav")),
+        },
+        context: Default::default(),
+        output: Default::default(),
+        continue_on_error: false,
+        max_parallel: Some(2),
+        resources: Default::default(),
+        steps: vec![WorkflowNode::parallel(vec![
+            speaker_branch("igor"),
+            speaker_branch("vladimir"),
+        ])],
+    }
 }

@@ -1,5 +1,6 @@
-//! OpenAI cloud HTTP client — default Tier 2 backend for `vd-fix-ai`
-//! (overridable via `vdctl config set fix-ai.backend`). Chat Completions
+//! OpenAI cloud HTTP client — default Tier 2 backend for `vd-fix-ai`.
+//!
+//! Overridable via `vdctl config set fix-ai.backend`. Chat Completions
 //! (`/v1/chat/completions`), same credential surface as ADR 0022 cloud
 //! postprocess (`providers.openai.credentials` / `VOXDECODER_OPENAI_API_KEY`).
 //!
@@ -225,8 +226,10 @@ mod tests {
 
     #[test]
     fn from_provider_config_applies_tunables() {
-        let mut cfg = ProviderConfig::default();
-        cfg.url = Some("https://example.com/v1/chat/completions".into());
+        let mut cfg = ProviderConfig {
+            url: Some("https://example.com/v1/chat/completions".into()),
+            ..ProviderConfig::default()
+        };
         cfg.options
             .insert("temperature".into(), serde_json::json!(0.4));
         cfg.options

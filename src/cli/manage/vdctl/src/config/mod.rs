@@ -151,8 +151,8 @@ pub fn set(config: &mut PlatformConfig, key: &str, value: &str) -> Result<(), St
             })?;
         }
         "auto_build" => {
-            config.auto_build = AutoBuild::parse(value)
-                .ok_or_else(|| format!("invalid auto_build: {value}"))?;
+            config.auto_build =
+                AutoBuild::parse(value).ok_or_else(|| format!("invalid auto_build: {value}"))?;
         }
         "auto_start_mcp" => {
             config.auto_start_mcp = parse_bool(value)?;

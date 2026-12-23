@@ -73,7 +73,9 @@ impl TimeMap {
             }
         }
         // Past last segment: extrapolate with last segment's scale.
-        let last = self.segments.last().unwrap();
+        let Some(last) = self.segments.last() else {
+            return t;
+        };
         let span_p = last.processed.end - last.processed.start;
         let span_o = last.original.end - last.original.start;
         if span_p.abs() < 1e-12 {

@@ -1,6 +1,7 @@
 //! Binary-level e2e tests — no real Ollama required (network paths are
 //! exercised at the unit level with a `TcpListener` mock in `src/ollama.rs`).
 
+#![cfg(test)]
 use std::fs;
 
 use assert_cmd::Command;
@@ -107,7 +108,9 @@ fn dry_run_cli_backend_overrides_config() {
         .assert()
         .success()
         .stdout(predicate::str::contains("\"backend\": \"anthropic\""))
-        .stdout(predicate::str::contains("\"model\": \"claude-3-5-sonnet-latest\""));
+        .stdout(predicate::str::contains(
+            "\"model\": \"claude-3-5-sonnet-latest\"",
+        ));
 }
 
 #[test]

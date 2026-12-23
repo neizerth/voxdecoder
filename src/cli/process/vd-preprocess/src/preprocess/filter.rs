@@ -94,7 +94,10 @@ pub fn known_operation(operation: &str) -> bool {
 }
 
 /// Parse `--filter name` or `name:key=val,key2=val2`.
-pub fn parse_filter_flag(spec: &str, default_provider: &str) -> Result<FilterSpec, PreprocessError> {
+pub fn parse_filter_flag(
+    spec: &str,
+    default_provider: &str,
+) -> Result<FilterSpec, PreprocessError> {
     let spec = spec.trim();
     if spec.is_empty() {
         return Err(PreprocessError::Usage("empty --filter".into()));
@@ -144,14 +147,31 @@ fn parse_param_value(v: &str) -> serde_json::Value {
 
 pub fn catalog_lines() -> Vec<String> {
     let ops = [
-        ("Media", &["extract-audio", "convert", "resample", "mono", "stereo"][..]),
+        (
+            "Media",
+            &["extract-audio", "convert", "resample", "mono", "stereo"][..],
+        ),
         (
             "Audio",
-            &["normalize", "denoise", "enhance", "highpass", "lowpass", "compressor"][..],
+            &[
+                "normalize",
+                "denoise",
+                "enhance",
+                "highpass",
+                "lowpass",
+                "compressor",
+            ][..],
         ),
         (
             "Timing",
-            &["speed", "trim-silence", "trim", "chunk", "pad-start", "pad-end"][..],
+            &[
+                "speed",
+                "trim-silence",
+                "trim",
+                "chunk",
+                "pad-start",
+                "pad-end",
+            ][..],
         ),
         ("Channels", &["split-channels", "merge-channels"][..]),
     ];

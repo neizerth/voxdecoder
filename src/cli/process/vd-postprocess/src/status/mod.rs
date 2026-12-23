@@ -25,18 +25,9 @@ pub fn emit_phase(progress: &Progress, phase: &str, percent: u8) {
 }
 
 /// Per-node progress while executing the recipe graph.
-pub fn emit_node(
-    progress: &Progress,
-    phase: &str,
-    percent: u8,
-    node_index: u32,
-    node_total: u32,
-) {
+pub fn emit_node(progress: &Progress, phase: &str, percent: u8, node_index: u32, node_total: u32) {
     progress.emit(&ProgressEvent::phase_span(
-        phase,
-        percent,
-        node_index,
-        node_total,
+        phase, percent, node_index, node_total,
     ));
 }
 

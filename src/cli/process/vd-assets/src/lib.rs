@@ -10,8 +10,8 @@ pub mod types;
 pub use convert::OcrMode;
 pub use dict::{
     is_assets_dir, is_terms_file, load_dictionary, sibling_dict_files, write_dictionary,
-    write_lexicon, write_terms, Dictionary, DictionaryError, DictionaryOptions, TermEntry,
-    MD_DIR, TERMS_NAME,
+    write_lexicon, write_terms, Dictionary, DictionaryError, DictionaryOptions, TermEntry, MD_DIR,
+    TERMS_NAME,
 };
 
 pub use vd_artifact as artifact;

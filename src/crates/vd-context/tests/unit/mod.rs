@@ -1,19 +1,22 @@
 //! Context store: add/remove/list/show over a real (tempdir) `.voxdecoder`.
 
+#![cfg(test)]
 use std::fs;
 
 use tempfile::TempDir;
 use vd_context::{add, list, remove, show, ContextError};
 
+#[cfg(test)]
 fn voxdecoder(dir: &TempDir) -> std::path::PathBuf {
     let p = dir.path().join(".voxdecoder");
-    fs::create_dir_all(&p).unwrap();
+    fs::create_dir_all(&p).unwrap_or_else(|e| panic!("mkdir {}: {e}", p.display()));
     p
 }
 
+#[cfg(test)]
 fn write_file(dir: &TempDir, name: &str, contents: &str) -> std::path::PathBuf {
     let p = dir.path().join(name);
-    fs::write(&p, contents).unwrap();
+    fs::write(&p, contents).unwrap_or_else(|e| panic!("write {}: {e}", p.display()));
     p
 }
 
@@ -89,8 +92,14 @@ fn add_twice_merges_terms_last_wins() {
     add(&vd, "combo", &[second]).unwrap();
 
     let text = fs::read_to_string(vd.join("contexts/combo/terms.yml")).unwrap();
-    assert!(text.contains("Alpha"), "first entry must survive a second add: {text}");
-    assert!(text.contains("Beta"), "second entry must be merged in: {text}");
+    assert!(
+        text.contains("Alpha"),
+        "first entry must survive a second add: {text}"
+    );
+    assert!(
+        text.contains("Beta"),
+        "second entry must be merged in: {text}"
+    );
 }
 
 #[test]
@@ -99,11 +108,15 @@ fn add_same_name_different_casing_hits_same_context() {
     let vd = voxdecoder(&dir);
     let note = write_file(&dir, "note.txt", "x");
 
-    add(&vd, "Frontend", &[note.clone()]).unwrap();
+    add(&vd, "Frontend", std::slice::from_ref(&note)).unwrap();
     add(&vd, "frontend", &[note]).unwrap();
 
     let contexts = list(&vd).unwrap();
-    assert_eq!(contexts.len(), 1, "case-insensitive name must not create a second context");
+    assert_eq!(
+        contexts.len(),
+        1,
+        "case-insensitive name must not create a second context"
+    );
 }
 
 #[test]
@@ -152,12 +165,18 @@ fn show_reports_raw_and_dictionary_files() {
 
     let detail = show(&vd, "detail").unwrap();
     assert_eq!(detail.raw_files.len(), 1);
-    assert!(detail.material_files.len() >= 1, "plain text routes through vd-assets convert into materials/");
+    assert!(
+        !detail.material_files.is_empty(),
+        "plain text routes through vd-assets convert into materials/"
+    );
 }
 
 #[test]
 fn show_unknown_context_is_not_found() {
     let dir = TempDir::new().unwrap();
     let vd = voxdecoder(&dir);
-    assert!(matches!(show(&vd, "nope").unwrap_err(), ContextError::NotFound(_)));
+    assert!(matches!(
+        show(&vd, "nope").unwrap_err(),
+        ContextError::NotFound(_)
+    ));
 }

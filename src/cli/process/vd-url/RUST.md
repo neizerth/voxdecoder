@@ -8,6 +8,7 @@ Pinned toolchain: [`rust-toolchain.toml`](../../../../rust-toolchain.toml) (`sta
 |------|--------|---------|
 | rustfmt | [`rustfmt.toml`](../../../../rustfmt.toml) | `cargo fmt --all -- --check` |
 | clippy | [`clippy.toml`](../../../../clippy.toml) + workspace lints | `cargo clippy -p vd-url --all-targets -- -D warnings` |
+| metrics | [`scripts/lint-metrics.sh`](../../../../scripts/lint-metrics.sh) + [`clippy.toml`](../../../../clippy.toml) | `./scripts/lint-metrics.sh` |
 | unit | `tests/unit/` | `cargo test -p vd-url --test unit` |
 | integration | `tests/integration/` | `cargo test -p vd-url --test integration` |
 | e2e | `tests/e2e/` | `cargo test -p vd-url --test e2e` |
@@ -31,6 +32,6 @@ External tools for e2e:
 | `VD_YTDLP` / `yt-dlp` | YouTube provider |
 | `VD_FFMPEG` / `ffmpeg` | Direct video → audio |
 
-Git hooks: [lefthook.yml](../../../../lefthook.yml). `unsafe` forbidden workspace-wide.
+Git hooks: [lefthook.yml](../../../../lefthook.yml); `pre-commit` runs `npm run lint:rust`, then `npm test`. `unsafe` forbidden workspace-wide. Clippy `pedantic` / `nursery` are denied. CI and `npm run lint:rust` run rustfmt, Clippy, and the 200-line ratchet.
 
 Test plan: [STRUCTURE.md § Tests](STRUCTURE.md#tests).
