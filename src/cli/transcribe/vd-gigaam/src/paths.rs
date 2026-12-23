@@ -86,9 +86,7 @@ pub fn gigaam_cache_candidates() -> Vec<PathBuf> {
 
 /// First existing GigaAM cache directory among candidates (may be missing).
 pub fn gigaam_cache_dir() -> Option<PathBuf> {
-    gigaam_cache_candidates()
-        .into_iter()
-        .find(|p| p.is_dir())
+    gigaam_cache_candidates().into_iter().find(|p| p.is_dir())
 }
 
 /// CLI override > `VD_GIGAAM_MODELS_DIR` > config `download_root` > platform GigaAM cache.

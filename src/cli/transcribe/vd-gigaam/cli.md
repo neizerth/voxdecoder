@@ -106,7 +106,7 @@ Flags mirror the reference load API; the binary loads weights in-process (SafeTe
 | Argument | Short | Default | Description |
 |----------|-------|---------|-------------|
 | `--model` | `-m` | `v3_e2e_ctc` | Catalog name or path to `.ckpt` / `.pt` (converted / loaded in Rust) |
-| `--device` | — | `auto` | `cpu`, `cuda`, `auto` (Metal where available) |
+| `--device` | — | `auto` | `cpu`, `cuda`, `auto` (Metal where available). CUDA is offered only by a CUDA-featured Linux binary; a CPU binary rejects `cuda`. On Termux: `cpu` and `auto` only; `auto` is CPU |
 | `--no-fp16-encoder` | — | — | Disable FP16 encoder (default: on) |
 | `--flash` | — | — | Enable FlashAttention (default: off) |
 | `--download-root` | — | GigaAM cache | Checkpoint directory |
@@ -219,7 +219,7 @@ vd-gigaam info v3_e2e_rnnt --json
 | `MODEL` | — | Catalog name (`v2_rnnt`, …); omit with `--all` |
 | `--all` | — | Install every catalog model |
 | `--download-root` | — | Checkpoint directory (same flag as `run`) |
-| `--force` | — | Re-download / reconvert even if already installed |
+| `--force` | — | Re-fetch the published converted bundle even if already installed |
 | `--progress` | — | `text` or `json` (default: `text`) |
 | `--quiet` | `-q` | Disable progress on stderr |
 
@@ -227,15 +227,29 @@ Default models dir (= Python GigaAM cache):
 
 | Platform | Path |
 |----------|------|
-| Linux / macOS | `~/.cache/gigaam` |
-| Linux (XDG) | `$XDG_CACHE_HOME/gigaam` |
+| Linux / macOS / Termux | `~/.cache/gigaam` |
+| Linux / Termux (XDG) | `$XDG_CACHE_HOME/gigaam` |
 | Windows | `%LOCALAPPDATA%\gigaam` |
 
 Override: `VD_GIGAAM_MODELS_DIR`, `config set download_root`, or `--download-root`.
 
-Interrupted `*.tmp` files are deleted on the next install. Already-converted SafeTensors → no-op (`already installed`).
+`install` fetches a published converted bundle (`gigaam-{name}-safetensors.tar.zst`) from `VD_GIGAAM_WEIGHTS_BASE` or the catalog host, checks SHA-256, and unpacks `model.safetensors`, `model.json`, and `tokenizer.model` when the catalog name needs a tokenizer. Unpack is in-process and does not need a host `zstd` binary. If the `.tar.zst` URL is missing, install falls back to the previous `.tar.gz` bundle. A normal install does not need Python or torch.
 
-When `--download-root` points elsewhere, a catalog `.ckpt` already in the GigaAM cache is reused (no second CDN download); converted weights still land in the chosen download root.
+If the published bundle is unavailable and a local convert environment exists, install falls back to the catalog `.ckpt` plus `scripts/convert_ckpt.py`. If neither the bundle nor a convert environment is available, install fails and names the missing converted SafeTensors.
+
+Interrupted `*.tmp` files are deleted on the next install. Already-converted SafeTensors → no-op (`already installed`). `--force` fetches the published bundle again.
+
+When `--download-root` points elsewhere, a catalog `.ckpt` already in the GigaAM cache is reused on the maintainer convert fallback (no second CDN download); converted weights still land in the chosen download root.
+
+### CPU and CUDA binaries
+
+A default Linux CPU binary accepts `--device cpu` and `--device auto` only and rejects `--device cuda`. The Linux CUDA archive (`voxdecoder-linux-x86_64-cuda.tar.gz`) is the CUDA path: it accepts `--device cuda`, and `--device auto` uses CUDA when the device opens and CPU otherwise. The CUDA archive still needs a host NVIDIA driver and CUDA runtime libraries.
+
+### Termux
+
+On Termux, `vd-gigaam` accepts `--device cpu` and `--device auto` only. `auto` selects CPU. CUDA and FlashAttention are not offered.
+
+Non-WAV decode uses `$VD_FFMPEG` or `ffmpeg` on `PATH`. Install ffmpeg with `pkg install ffmpeg`. WAV decode does not need ffmpeg.
 
 ### `remove`
 
@@ -324,7 +338,7 @@ Booleans use `on` / `off`.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `model` | `v3_e2e_ctc` | GigaAM name or path to `.ckpt` / `.pt` |
-| `device` | `auto` | cpu / cuda / auto |
+| `device` | `auto` | cpu / cuda / auto (CUDA archive only; CPU binary rejects `cuda`; Termux: cpu / auto) |
 | `fp16_encoder` | `on` | FP16 encoder (CLI: `--no-fp16-encoder`) |
 | `flash` | `off` | FlashAttention (CLI: `--flash`) |
 | `download_root` | — | Checkpoint directory (empty → GigaAM cache) |

@@ -62,10 +62,7 @@ pub fn run<T>(
         for (i, item) in items.iter().enumerate() {
             writeln!(output, "{}. {}", i + 1, item.label)?;
         }
-        write!(
-            output,
-            "[Enter/y]=accept  N=edit  d N=drop  q=abort > "
-        )?;
+        write!(output, "[Enter/y]=accept  N=edit  d N=drop  q=abort > ")?;
         output.flush()?;
 
         let mut line = String::new();
@@ -76,17 +73,19 @@ pub fn run<T>(
         }
         let cmd = line.trim();
 
-        if cmd.is_empty() || matches!(cmd.to_ascii_lowercase().as_str(), "y" | "yes" | "a" | "accept") {
+        if cmd.is_empty()
+            || matches!(
+                cmd.to_ascii_lowercase().as_str(),
+                "y" | "yes" | "a" | "accept"
+            )
+        {
             return Ok(MenuOutcome::Accepted);
         }
         if matches!(cmd.to_ascii_lowercase().as_str(), "q" | "quit") {
             return Ok(MenuOutcome::Aborted);
         }
 
-        if let Some(rest) = cmd
-            .strip_prefix("d ")
-            .or_else(|| cmd.strip_prefix("drop "))
-        {
+        if let Some(rest) = cmd.strip_prefix("d ").or_else(|| cmd.strip_prefix("drop ")) {
             if let Some(idx) = parse_index(rest, items.len()) {
                 items.remove(idx);
             } else {
@@ -201,7 +200,14 @@ mod tests {
             *v = "Alice".to_string();
             Ok(())
         };
-        run(&mut it, |v| format!("edited:{v}"), edit, &mut input, &mut output).unwrap();
+        run(
+            &mut it,
+            |v| format!("edited:{v}"),
+            edit,
+            &mut input,
+            &mut output,
+        )
+        .unwrap();
         assert_eq!(it[0].value, "Alice");
         assert_eq!(it[0].label, "edited:Alice");
     }

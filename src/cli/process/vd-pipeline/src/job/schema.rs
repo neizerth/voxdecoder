@@ -57,19 +57,19 @@ pub enum WorkflowNode {
     Sequence {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
-        sequence: Vec<WorkflowNode>,
+        sequence: Vec<Self>,
     },
     Parallel {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
-        parallel: Vec<WorkflowNode>,
+        parallel: Vec<Self>,
     },
-    Step(Step),
+    Step(Box<Step>),
 }
 
 impl WorkflowNode {
     pub fn step(step: Step) -> Self {
-        Self::Step(step)
+        Self::Step(Box::new(step))
     }
 
     pub fn sequence(nodes: Vec<Self>) -> Self {
@@ -88,7 +88,7 @@ impl WorkflowNode {
 
     pub fn collect_leaves<'a>(&'a self, out: &mut Vec<&'a Step>) {
         match self {
-            Self::Step(s) => out.push(s),
+            Self::Step(s) => out.push(s.as_ref()),
             Self::Sequence { sequence, .. } => {
                 for n in sequence {
                     n.collect_leaves(out);
@@ -109,7 +109,7 @@ impl WorkflowNode {
 
 impl From<Step> for WorkflowNode {
     fn from(step: Step) -> Self {
-        Self::Step(step)
+        Self::Step(Box::new(step))
     }
 }
 
@@ -420,7 +420,7 @@ fn is_filesystem_ref(raw: &str) -> bool {
     let Some(ext) = Path::new(raw)
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
+        .map(str::to_ascii_lowercase)
     else {
         return false;
     };
@@ -494,8 +494,8 @@ pub struct ResolvedJob {
 #[derive(Debug, Clone)]
 pub enum WorkflowPlan {
     Leaf(usize),
-    Sequence(Vec<WorkflowPlan>),
-    Parallel(Vec<WorkflowPlan>),
+    Sequence(Vec<Self>),
+    Parallel(Vec<Self>),
 }
 
 #[derive(Debug, Clone)]

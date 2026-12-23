@@ -72,7 +72,7 @@ impl ArtifactRegistry {
         self.by_name.get(pattern)
     }
 
-    pub fn merge(&mut self, other: ArtifactRegistry) {
+    pub fn merge(&mut self, other: Self) {
         for (k, v) in other.by_name {
             self.by_name.insert(k, v);
         }

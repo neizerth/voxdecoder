@@ -35,8 +35,14 @@ vd-context = { path = "../../../crates/vd-context" }
 atty = "0.2"
 
 [dev-dependencies]
+assert_cmd = "2"
+predicates = "3"
 tempfile = "3"
 
 [[test]]
 name = "unit"
 path = "tests/unit/mod.rs"
+
+[[test]]
+name = "e2e"
+path = "tests/e2e/mod.rs"

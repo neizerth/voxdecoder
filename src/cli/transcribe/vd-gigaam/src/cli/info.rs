@@ -66,7 +66,7 @@ pub fn execute(args: InfoArgs) -> Result<(), CliError> {
 
     if args.json {
         let body = InfoJson {
-            name: name.clone(),
+            name,
             decoder: decoder.into(),
             line,
             language: "ru".into(),

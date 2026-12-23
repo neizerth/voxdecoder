@@ -34,17 +34,16 @@ impl FileConfig {
         match key {
             "model" => self.model = Some(value.to_string()),
             "device" => {
-                self.device =
-                    Some(Device::parse(value).ok_or_else(|| {
-                        format!(
-                            "invalid device '{value}' (expected {})",
-                            Device::allowed().join("|")
-                        )
-                    })?);
+                self.device = Some(Device::parse(value).ok_or_else(|| {
+                    format!(
+                        "invalid device '{value}' (expected {})",
+                        Device::allowed().join("|")
+                    )
+                })?);
             }
             "fp16_encoder" => self.fp16_encoder = Some(parse_on_off(value)?),
             "flash" => {
-                if !crate::platform::FLASH_SUPPORTED {
+                if !crate::platform::flash_supported() {
                     return Err("flash is not available on this platform".into());
                 }
                 self.flash = Some(parse_on_off(value)?);
@@ -82,9 +81,9 @@ impl FileConfig {
                 "fp16_encoder = {}",
                 bool_on_off(self.fp16_encoder.unwrap_or(defaults.fp16_encoder))
             ),
-    format!(
+            format!(
                 "flash = {}",
-                if crate::platform::FLASH_SUPPORTED {
+                if crate::platform::flash_supported() {
                     bool_on_off(self.flash.unwrap_or(defaults.flash))
                 } else {
                     "off".into()

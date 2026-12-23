@@ -50,6 +50,6 @@ fn omitted_input_uses_previous_output() {
         progress_snapshot: None,
     };
     exec.run(&resolved).unwrap();
-    let calls = binder.calls.lock().unwrap();
+    let calls = binder.calls.lock().unwrap().clone();
     assert_eq!(calls[2].input, PathBuf::from("/work/c.txt"));
 }

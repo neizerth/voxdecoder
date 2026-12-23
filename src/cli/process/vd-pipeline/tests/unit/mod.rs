@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![allow(clippy::default_trait_access)]
 //! Unit tests for `vd-pipeline` (no process spawn).
 

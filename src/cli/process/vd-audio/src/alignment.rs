@@ -160,7 +160,7 @@ fn ask_who_started_earlier<R: BufRead, W: Write>(
         .iter()
         .map(|t| format!("{} ({})", t.label, format_duration(t.duration_sec)))
         .collect();
-    let label_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+    let label_refs: Vec<&str> = labels.iter().map(std::string::String::as_str).collect();
     let idx = match vd_cli::choose(
         "Which track started earlier?",
         &label_refs,
@@ -171,8 +171,7 @@ fn ask_who_started_earlier<R: BufRead, W: Write>(
         Ok(i) => i,
         Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => {
             return Err(
-                "duration alignment required when track lengths differ — re-run and answer"
-                    .into(),
+                "duration alignment required when track lengths differ — re-run and answer".into(),
             )
         }
         Err(vd_cli::ChooseError::Invalid(s)) => return Err(format!("invalid choice: {s}")),
@@ -209,16 +208,13 @@ fn score_alignment_candidates(
     min_score: f64,
     min_margin: f64,
 ) -> Option<MixGuess> {
-    let mix = tracks
-        .iter()
-        .find(|t| t.is_room)
-        .or_else(|| {
-            tracks.iter().max_by(|a, b| {
-                a.duration_sec
-                    .partial_cmp(&b.duration_sec)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-        })?;
+    let mix = tracks.iter().find(|t| t.is_room).or_else(|| {
+        tracks.iter().max_by(|a, b| {
+            a.duration_sec
+                .partial_cmp(&b.duration_sec)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    })?;
 
     let mut best: Option<MixGuess> = None;
     for part in tracks {
@@ -231,8 +227,7 @@ fn score_alignment_candidates(
         }
         let window = MATCH_WINDOW_SEC
             .min(part.duration_sec * 0.5)
-            .min(8.0)
-            .max(1.0);
+            .clamp(1.0, 8.0);
         if part.duration_sec < window + DUR_EPSILON_SEC {
             continue;
         }
@@ -272,13 +267,10 @@ fn score_alignment_candidates(
             score_same_start: score_same,
             score_late_join: score_late,
         };
-        let better = match &best {
-            None => true,
-            Some(prev) => {
-                let prev_w = prev.score_same_start.max(prev.score_late_join);
-                winner > prev_w
-            }
-        };
+        let better = best.as_ref().is_none_or(|prev| {
+            let prev_w = prev.score_same_start.max(prev.score_late_join);
+            winner > prev_w
+        });
         if better {
             best = Some(guess);
         }
@@ -403,10 +395,7 @@ fn track_label(item: &Value, path: &Path) -> String {
         .get("participant")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
-    let file = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("audio");
+    let file = path.file_name().and_then(|s| s.to_str()).unwrap_or("audio");
     match (role, name) {
         ("room" | "merged", _) => format!("Room / merged ({file})"),
         ("participant", Some(n)) => format!("{n} ({file})"),
@@ -650,7 +639,12 @@ mod tests {
             .arg(&head)
             .arg("-i")
             .arg(&tail)
-            .args(["-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1", "-ar", "16000"])
+            .args([
+                "-filter_complex",
+                "[0:a][1:a]concat=n=2:v=0:a=1",
+                "-ar",
+                "16000",
+            ])
             .arg(&mix)
             .status()
             .ok()?

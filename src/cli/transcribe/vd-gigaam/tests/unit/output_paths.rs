@@ -127,7 +127,7 @@ fn existing_output_without_overwrite_is_exit_2() {
 
     let err = resolve_output_paths(OutputPathRequest {
         input: dir.path().join("meeting.ogg"),
-        output: Some(out.clone()),
+        output: Some(out),
         output_dir: None,
         format: OutputFormat::Txt,
         segments: false,

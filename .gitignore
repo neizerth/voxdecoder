@@ -1,4 +1,7 @@
 /target/
+/target-linux-amd64/
+/target-linux-amd64-cuda/
+/target-windows-gnu/
 /dist/
 **/*.rs.bk
 .idea/

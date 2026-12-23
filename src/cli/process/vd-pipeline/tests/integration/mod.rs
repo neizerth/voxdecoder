@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![allow(clippy::default_trait_access)]
 //! Integration tests: Executor with stub binders.
 

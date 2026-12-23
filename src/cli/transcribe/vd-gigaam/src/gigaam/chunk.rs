@@ -107,7 +107,15 @@ mod tests {
     #[test]
     fn context_clamped_when_audio_shorter_than_one_context_pad() {
         let ranges = chunk_ranges_with_context(50, 1000, 100);
-        assert_eq!(ranges, vec![ChunkRange { ctx_start: 0, ctx_end: 50, core_start: 0, core_end: 50 }]);
+        assert_eq!(
+            ranges,
+            vec![ChunkRange {
+                ctx_start: 0,
+                ctx_end: 50,
+                core_start: 0,
+                core_end: 50
+            }]
+        );
     }
 
     #[test]

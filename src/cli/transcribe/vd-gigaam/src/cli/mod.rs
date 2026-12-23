@@ -1,11 +1,11 @@
 //! Commands from `cli.md`.
-
 mod config_cmd;
 mod info;
 mod install;
 mod list;
 mod remove;
 mod run;
+mod run_transcribe;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -14,7 +14,6 @@ use std::path::PathBuf;
 use clap::{builder::PossibleValuesParser, Parser, Subcommand, ValueEnum};
 
 use crate::config::resolve::{Device, OutputFormat};
-use crate::platform;
 pub use crate::progress::ProgressMode;
 
 pub use run::RunArgs;
@@ -49,7 +48,7 @@ enum RootCommand {
     Run(RunCli),
     /// Show or change default settings
     Config(ConfigArgs),
-    /// Download a catalog GigaAM model (and convert to SafeTensors when possible)
+    /// Download a catalog GigaAM model (published converted weights)
     Install(InstallArgs),
     /// Remove an installed model
     Remove(RemoveArgs),
@@ -119,17 +118,25 @@ pub struct RunCli {
     pub word_timestamps: bool,
 
     /// Enable FlashAttention (CUDA builds only)
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "android")))]
     #[arg(long = "flash")]
     pub flash: bool,
 }
 
 #[cfg(all(target_os = "macos", feature = "metal"))]
 const DEVICE_HELP: &str = "Inference device [cpu|metal|auto] (default: auto)";
-#[cfg(all(target_os = "macos", not(feature = "metal")))]
+#[cfg(any(
+    all(target_os = "macos", not(feature = "metal")),
+    target_os = "android"
+))]
 const DEVICE_HELP: &str = "Inference device [cpu|auto] (default: auto)";
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(feature = "cuda", not(any(target_os = "macos", target_os = "android"))))]
 const DEVICE_HELP: &str = "Inference device [cpu|cuda|auto] (default: auto)";
+#[cfg(all(
+    not(feature = "cuda"),
+    not(any(target_os = "macos", target_os = "android"))
+))]
+const DEVICE_HELP: &str = "Inference device [cpu|auto] (default: auto)";
 
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum CliFormat {
@@ -188,10 +195,7 @@ pub enum ConfigAction {
         key: String,
     },
     /// Set one key (booleans: on|off)
-    Set {
-        key: String,
-        value: String,
-    },
+    Set { key: String, value: String },
     /// Print path to config.toml
     Path,
 }
@@ -199,8 +203,8 @@ pub enum ConfigAction {
 #[derive(Debug, Clone, Parser)]
 #[command(
     about = "Download a catalog GigaAM model",
-    long_about = "Download a GigaAM checkpoint from the official CDN into the models directory,\n\
-then convert to SafeTensors when convert_ckpt.py (or VD_GIGAAM_CONVERT_SCRIPT) is available.\n\n\
+    long_about = "Download a published converted SafeTensors bundle into the models directory.\n\
+A .ckpt convert is a maintainer fallback when the bundle is unavailable.\n\n\
 Pass a catalog MODEL name, a short alias, or --all.",
     after_help = crate::gigaam::catalog::INSTALL_HELP
 )]
@@ -361,11 +365,10 @@ fn validate_run(cli: RunCli) -> Result<RunArgs, CliError> {
         })?),
     };
 
-    #[cfg(not(target_os = "macos"))]
-    let flash = cli.flash;
-    #[cfg(target_os = "macos")]
+    #[cfg(not(any(target_os = "macos", target_os = "android")))]
+    let flash = cli.flash && crate::platform::flash_supported();
+    #[cfg(any(target_os = "macos", target_os = "android"))]
     let flash = false;
-    let _ = platform::FLASH_SUPPORTED;
 
     Ok(RunArgs {
         input: cli.input,

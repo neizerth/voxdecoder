@@ -131,12 +131,7 @@ pub fn prompt_overwrite<R: BufRead, W: Write>(
     input: &mut R,
     output: &mut W,
 ) -> Result<bool, String> {
-    writeln!(
-        output,
-        "Existing outputs found ({}):",
-        leftovers.len()
-    )
-    .ok();
+    writeln!(output, "Existing outputs found ({}):", leftovers.len()).ok();
     let show = leftovers.len().min(8);
     for path in &leftovers[..show] {
         writeln!(output, "  {}", path.display()).ok();
@@ -145,7 +140,10 @@ pub fn prompt_overwrite<R: BufRead, W: Write>(
         writeln!(output, "  … and {} more", leftovers.len() - show).ok();
     }
 
-    let options = ["Overwrite / reprocess from scratch", "Continue / reuse existing"];
+    let options = [
+        "Overwrite / reprocess from scratch",
+        "Continue / reuse existing",
+    ];
     match vd_cli::choose(
         "Existing outputs found — choose an action:",
         &options,
@@ -220,7 +218,7 @@ mod tests {
         let mut input = Cursor::new(Vec::new());
         let mut output = Vec::new();
         assert!(resolve_overwrite(
-            &[media.clone()],
+            std::slice::from_ref(&media),
             None,
             true,
             false,
@@ -229,16 +227,10 @@ mod tests {
             &mut output
         )
         .unwrap());
-        assert!(!resolve_overwrite(
-            &[media],
-            None,
-            false,
-            true,
-            false,
-            &mut input,
-            &mut output
-        )
-        .unwrap());
+        assert!(
+            !resolve_overwrite(&[media], None, false, true, false, &mut input, &mut output)
+                .unwrap()
+        );
     }
 
     #[test]
@@ -268,16 +260,8 @@ mod tests {
         std::fs::write(dir.path().join("meeting.json"), b"{}").unwrap();
         let mut input = Cursor::new(Vec::new());
         let mut output = Vec::new();
-        let err = resolve_overwrite(
-            &[media],
-            None,
-            false,
-            false,
-            true,
-            &mut input,
-            &mut output,
-        )
-        .unwrap_err();
+        let err = resolve_overwrite(&[media], None, false, false, true, &mut input, &mut output)
+            .unwrap_err();
         assert!(err.contains("--overwrite"), "{err}");
     }
 }

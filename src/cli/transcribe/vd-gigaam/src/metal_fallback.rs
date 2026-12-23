@@ -27,7 +27,11 @@ mod tests {
 
     #[test]
     fn ignores_unrelated() {
-        assert!(!is_metal_resource_error("transcription failed: empty audio"));
-        assert!(!is_metal_resource_error("model load failed: file not found"));
+        assert!(!is_metal_resource_error(
+            "transcription failed: empty audio"
+        ));
+        assert!(!is_metal_resource_error(
+            "model load failed: file not found"
+        ));
     }
 }

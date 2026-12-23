@@ -105,6 +105,7 @@ fn compile_node(
 ) -> Result<WorkflowPlan, JobError> {
     match node {
         WorkflowNode::Step(step) => {
+            let step = step.as_ref();
             let idx = *leaf_index;
             *leaf_index += 1;
             let input = if step.skip {
@@ -178,10 +179,10 @@ fn preview_input(step: &Step, job: &Job, working_dir: &Path) -> Result<Option<Pa
         }
         Capability::PrepareContext => {
             // No docs → placeholder path that does not exist; executor writes empty assets.
-            Ok(Some(match &job.context.docs {
-                Some(docs) => resolve_against(working_dir, docs),
-                None => working_dir.join(".vd-assets-empty"),
-            }))
+            Ok(Some(job.context.docs.as_ref().map_or_else(
+                || working_dir.join(".vd-assets-empty"),
+                |docs| resolve_against(working_dir, docs),
+            )))
         }
         Capability::FixCasing
         | Capability::FixAsr
@@ -293,64 +294,7 @@ fn schedule_leaf_order(job: &Job, n: usize) -> Result<Vec<usize>, JobError> {
     let mut indeg = vec![0u32; n];
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
 
-    let add_edge = |adj: &mut Vec<Vec<usize>>, indeg: &mut [u32], from: usize, to: usize| {
-        if from == to {
-            return;
-        }
-        if !adj[from].contains(&to) {
-            adj[from].push(to);
-            indeg[to] += 1;
-        }
-    };
-
-    for (i, step) in leaves.iter().enumerate() {
-        for raw in step.input_refs() {
-            if let ArtifactRef::Id(id) = ArtifactRef::parse(raw) {
-                if id.contains('*') {
-                    continue;
-                }
-                if let Some(&from) = artifact_to_idx.get(id.as_str()) {
-                    add_edge(&mut adj, &mut indeg, from, i);
-                }
-            }
-        }
-        for dep in &step.depends {
-            if let Some(&from) = id_to_idx.get(dep.as_str()) {
-                add_edge(&mut adj, &mut indeg, from, i);
-            }
-        }
-        if step.r#use == Capability::Postprocess {
-            if let Some(map) = step.options.get("inputs").and_then(ArgValue::as_map) {
-                for v in map.values() {
-                    if let Some(raw) = v.as_string() {
-                        if let ArtifactRef::Id(id) = ArtifactRef::parse(&raw) {
-                            if id.contains('*') {
-                                continue;
-                            }
-                            if let Some(&from) = artifact_to_idx.get(id.as_str()) {
-                                add_edge(&mut adj, &mut indeg, from, i);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if step.input_refs().is_empty()
-            && matches!(
-                step.r#use,
-                Capability::FixCasing
-                    | Capability::FixAsr
-                    | Capability::FixTerms
-                    | Capability::FixLayout
-                    | Capability::MeetingMerge
-            )
-            && !step.skip
-        {
-            if let Some(prev) = (0..i).rev().find(|&j| !leaves[j].skip) {
-                add_edge(&mut adj, &mut indeg, prev, i);
-            }
-        }
-    }
+    add_leaf_schedule_edges(&leaves, &id_to_idx, &artifact_to_idx, &mut adj, &mut indeg);
 
     let mut ready: Vec<usize> = indeg
         .iter()
@@ -378,6 +322,73 @@ fn schedule_leaf_order(job: &Job, n: usize) -> Result<Vec<usize>, JobError> {
         return Err(JobError::Usage("job DAG has a cycle".into()));
     }
     Ok(order)
+}
+
+fn add_leaf_schedule_edges(
+    leaves: &[&Step],
+    id_to_idx: &HashMap<&str, usize>,
+    artifact_to_idx: &HashMap<&str, usize>,
+    adj: &mut [Vec<usize>],
+    indeg: &mut [u32],
+) {
+    let add_edge = |adj: &mut [Vec<usize>], indeg: &mut [u32], from: usize, to: usize| {
+        if from == to {
+            return;
+        }
+        if !adj[from].contains(&to) {
+            adj[from].push(to);
+            indeg[to] += 1;
+        }
+    };
+
+    for (i, step) in leaves.iter().enumerate() {
+        for raw in step.input_refs() {
+            if let ArtifactRef::Id(id) = ArtifactRef::parse(raw) {
+                if id.contains('*') {
+                    continue;
+                }
+                if let Some(&from) = artifact_to_idx.get(id.as_str()) {
+                    add_edge(adj, indeg, from, i);
+                }
+            }
+        }
+        for dep in &step.depends {
+            if let Some(&from) = id_to_idx.get(dep.as_str()) {
+                add_edge(adj, indeg, from, i);
+            }
+        }
+        if step.r#use == Capability::Postprocess {
+            if let Some(map) = step.options.get("inputs").and_then(ArgValue::as_map) {
+                for v in map.values() {
+                    if let Some(raw) = v.as_string() {
+                        if let ArtifactRef::Id(id) = ArtifactRef::parse(&raw) {
+                            if id.contains('*') {
+                                continue;
+                            }
+                            if let Some(&from) = artifact_to_idx.get(id.as_str()) {
+                                add_edge(adj, indeg, from, i);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if step.input_refs().is_empty()
+            && matches!(
+                step.r#use,
+                Capability::FixCasing
+                    | Capability::FixAsr
+                    | Capability::FixTerms
+                    | Capability::FixLayout
+                    | Capability::MeetingMerge
+            )
+            && !step.skip
+        {
+            if let Some(prev) = (0..i).rev().find(|&j| !leaves[j].skip) {
+                add_edge(adj, indeg, prev, i);
+            }
+        }
+    }
 }
 
 fn gate_engines(job: &Job) -> Result<(), JobError> {
@@ -486,19 +497,22 @@ pub fn exec_input(
                 .ok_or_else(|| JobError::Usage("missing input.audio".into()))?;
             Ok(resolve_against(working_dir, audio))
         }
-        Capability::PrepareContext => Ok(match &job.context.docs {
-            Some(docs) => resolve_against(working_dir, docs),
-            None => working_dir.join(".vd-assets-empty"),
-        }),
-        Capability::ImportUrl => {
-            if let Some(url) = step.options.get("url").and_then(ArgValue::as_string) {
-                Ok(PathBuf::from(url))
-            } else {
-                Err(JobError::Usage(
-                    "import-url needs options.url (or step.input http(s) URL)".into(),
-                ))
-            }
-        }
+        Capability::PrepareContext => Ok(job.context.docs.as_ref().map_or_else(
+            || working_dir.join(".vd-assets-empty"),
+            |docs| resolve_against(working_dir, docs),
+        )),
+        Capability::ImportUrl => step
+            .options
+            .get("url")
+            .and_then(ArgValue::as_string)
+            .map_or_else(
+                || {
+                    Err(JobError::Usage(
+                        "import-url needs options.url (or step.input http(s) URL)".into(),
+                    ))
+                },
+                |url| Ok(PathBuf::from(url)),
+            ),
         Capability::FixCasing
         | Capability::FixAsr
         | Capability::FixDisfluency
@@ -539,6 +553,6 @@ fn cwd() -> Result<PathBuf, JobError> {
 }
 
 /// Look up leaf [`Step`] by resolved leaf index.
-pub fn leaf_step_at<'a>(job: &'a Job, leaf_idx: usize) -> Option<&'a Step> {
+pub fn leaf_step_at(job: &Job, leaf_idx: usize) -> Option<&Step> {
     job.leaf_steps().into_iter().nth(leaf_idx)
 }

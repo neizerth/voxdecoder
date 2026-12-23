@@ -20,7 +20,10 @@ pub fn execute(args: InstallArgs) -> Result<(), CliError> {
     let models: Vec<&str> = if args.all {
         CATALOG.to_vec()
     } else {
-        vec![args.model.as_deref().unwrap()]
+        vec![args
+            .model
+            .as_deref()
+            .ok_or_else(|| CliError::usage("install requires a model name or --all"))?]
     };
 
     for model in models {

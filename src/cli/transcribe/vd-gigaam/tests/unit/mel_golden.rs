@@ -18,10 +18,13 @@ fn rust_log_mel_matches_torchaudio_golden() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let golden_path = root.join("fixtures/expected/silence_0.2s_logmel.json");
     let wav = root.join("fixtures/audio/silence_0.2s.wav");
-    assert!(golden_path.is_file(), "missing {golden_path:?} — run dump_golden.py");
+    assert!(
+        golden_path.is_file(),
+        "missing {golden_path:?} — run dump_golden.py"
+    );
 
-    let golden: GoldenMel = serde_json::from_str(&std::fs::read_to_string(&golden_path).unwrap())
-        .expect("golden json");
+    let golden: GoldenMel =
+        serde_json::from_str(&std::fs::read_to_string(&golden_path).unwrap()).expect("golden json");
     assert_eq!(golden.layout, "n_mels,time");
     let [n_mels, n_frames] = golden.shape;
 

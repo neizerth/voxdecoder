@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![allow(clippy::default_trait_access)]
 //! E2E: spawn `vd-pipeline` binary.
 
@@ -6,7 +7,11 @@ mod dry_run;
 mod helpers;
 mod missing_input;
 mod run_light;
+mod run_light_clip;
 mod speed_experiment;
+mod speed_factor;
+mod speed_matrix;
+mod termux;
 mod timemap_remap;
 mod whisper;
 

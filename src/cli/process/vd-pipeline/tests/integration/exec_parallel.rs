@@ -64,10 +64,10 @@ fn parallel_branches_run_concurrently() {
     let t0 = Instant::now();
     let out = exec.run(&resolved).unwrap();
     let _elapsed = t0.elapsed();
-    let calls = binder.calls.lock().unwrap();
+    let calls = binder.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 3);
     assert_eq!(out.report.steps.len(), 3);
     assert!(out.report.critical_path_ms.is_some());
     assert!(out.report.parallel_efficiency.is_some());
-    let _ = thread::sleep(Duration::from_millis(1));
+    let () = thread::sleep(Duration::from_millis(1));
 }

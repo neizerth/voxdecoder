@@ -6,10 +6,10 @@ use vd_audio::cli::{Cli, Command, ConfigAction, JobsAction};
 use vd_audio::{
     build_audio_request, build_meeting_request, cancel_job, cancel_status_lines,
     classify_and_confirm_inputs, collect_media_files, decide, job_events, job_status,
-    job_table_rows, latest_active_job_id, list_artifacts, list_jobs, parse_duration_secs,
-    poll_job, prompt_additional_participants, prompt_alignment_mode, prompt_context_choice,
+    job_table_rows, latest_active_job_id, list_artifacts, list_jobs, parse_duration_secs, poll_job,
+    prompt_additional_participants, prompt_alignment_mode, prompt_context_choice,
     prompt_for_decision, prune_jobs, resolve_context_docs, resolve_docs_path, resolve_overwrite,
-    submit_request, AudioError, Decision, MediaRef,
+    submit_request, AudioError, Decision, MediaRef, PlanCliOpts,
 };
 use vd_progress::{Progress, ProgressMode};
 
@@ -19,7 +19,7 @@ fn main() {
     let cli = Cli::parse();
 
     if let Err(e) = run(cli) {
-        eprintln!("error: {}", e);
+        eprintln!("error: {e}");
         std::process::exit(e.exit_code());
     }
 }
@@ -30,7 +30,12 @@ fn run(cli: Cli) -> Result<(), AudioError> {
         Some(Command::Cancel { id, yes }) => return run_cancel(&cli, id.as_deref(), *yes),
         Some(Command::Jobs { action: None }) => return run_jobs(&cli),
         Some(Command::Jobs {
-            action: Some(JobsAction::Prune { status, older_than, yes }),
+            action:
+                Some(JobsAction::Prune {
+                    status,
+                    older_than,
+                    yes,
+                }),
         }) => return run_prune(&cli, status.as_deref(), older_than.as_deref(), *yes),
         None => {}
     }
@@ -58,8 +63,7 @@ fn run(cli: Cli) -> Result<(), AudioError> {
                 .map_err(|e| AudioError::Usage(format!("--working-dir {}: {}", wd.display(), e)))?,
         ),
         None => Some(
-            std::env::current_dir()
-                .map_err(|e| AudioError::Other(format!("current dir: {}", e)))?,
+            std::env::current_dir().map_err(|e| AudioError::Other(format!("current dir: {e}")))?,
         ),
     };
 
@@ -123,10 +127,11 @@ fn resolve_overwrite_for(
     // simply never contribute a leftover candidate. Not skipping URLs here would be wrong (there
     // is no "next to the media" to scan), but it's also harmless: an empty slice for URL-only
     // input means resolve_overwrite finds nothing and returns false, no prompt.
-    let paths: Vec<std::path::PathBuf> = media.iter().filter_map(|m| m.as_path().cloned()).collect();
+    let paths: Vec<std::path::PathBuf> =
+        media.iter().filter_map(|m| m.as_path().cloned()).collect();
     resolve_overwrite(
         &paths,
-        working_dir.map(|p| p.as_path()),
+        working_dir.map(std::path::PathBuf::as_path),
         cli.overwrite,
         cli.reuse,
         cli.quiet,
@@ -155,35 +160,47 @@ fn run_audio(
 ) -> Result<(), AudioError> {
     let overwrite = resolve_overwrite_for(cli, files, working_dir, input, output)?;
     let effective_context = if cli.context.is_empty() {
-        prompt_context_choice(working_dir.map(|p| p.as_path()), cli.quiet, input, output)
-            .map_err(AudioError::Usage)?
-    } else {
-        cli.context.clone()
-    };
-    let docs = if effective_context.is_empty() {
-        resolve_docs_path(
-            cli.docs.as_ref(),
-            working_dir.map(|p| p.as_path()),
+        prompt_context_choice(
+            working_dir.map(std::path::PathBuf::as_path),
             cli.quiet,
             input,
             output,
         )
         .map_err(AudioError::Usage)?
     } else {
-        resolve_context_docs(&effective_context, cli.docs.as_ref(), working_dir.map(|p| p.as_path()))
-            .map_err(AudioError::Usage)?
+        cli.context.clone()
     };
+    let docs = if effective_context.is_empty() {
+        resolve_docs_path(
+            cli.docs.as_ref(),
+            working_dir.map(std::path::PathBuf::as_path),
+            cli.quiet,
+            input,
+            output,
+        )
+        .map_err(AudioError::Usage)?
+    } else {
+        resolve_context_docs(
+            &effective_context,
+            cli.docs.as_ref(),
+            working_dir.map(std::path::PathBuf::as_path),
+        )
+        .map_err(AudioError::Usage)?
+    };
+    let output_dir = resolve_output_dir(cli);
     let request = build_audio_request(
         &files[0],
-        cli.asr.as_deref(),
-        cli.model.as_deref(),
-        cli.device.as_deref(),
-        docs.as_ref(),
-        resolve_output_dir(cli).as_ref(),
-        working_dir,
-        overwrite,
-        cli.no_ai,
-        cli.ignore_raw,
+        &PlanCliOpts {
+            asr: cli.asr.as_deref(),
+            model: cli.model.as_deref(),
+            device: cli.device.as_deref(),
+            docs: docs.as_ref(),
+            output_dir: output_dir.as_ref(),
+            working_dir,
+            overwrite,
+            no_ai: cli.no_ai,
+            ignore_raw: cli.ignore_raw,
+        },
     );
     submit_and_report(cli, endpoint, "plan.audio", "audio", request)
 }
@@ -208,51 +225,63 @@ fn run_meeting(
              Process it individually, or download it first."
         )));
     }
-    let paths: Vec<std::path::PathBuf> = files.iter().filter_map(|m| m.as_path().cloned()).collect();
+    let paths: Vec<std::path::PathBuf> =
+        files.iter().filter_map(|m| m.as_path().cloned()).collect();
 
-    let inputs =
-        classify_and_confirm_inputs(&paths, input, output).map_err(AudioError::Other)?;
-    let extra_participants = prompt_additional_participants(input, output)
-        .map_err(AudioError::Usage)?;
+    let inputs = classify_and_confirm_inputs(&paths, input, output).map_err(AudioError::Other)?;
+    let extra_participants =
+        prompt_additional_participants(input, output).map_err(AudioError::Usage)?;
     let inputs_vec = inputs
         .as_array()
         .cloned()
         .ok_or_else(|| AudioError::Other("classified inputs not an array".into()))?;
-    let alignment_mode = prompt_alignment_mode(&inputs_vec, input, output)
-        .map_err(AudioError::Usage)?;
+    let alignment_mode =
+        prompt_alignment_mode(&inputs_vec, input, output).map_err(AudioError::Usage)?;
     let overwrite = resolve_overwrite_for(cli, files, working_dir, input, output)?;
     let effective_context = if cli.context.is_empty() {
-        prompt_context_choice(working_dir.map(|p| p.as_path()), cli.quiet, input, output)
-            .map_err(AudioError::Usage)?
-    } else {
-        cli.context.clone()
-    };
-    let docs = if effective_context.is_empty() {
-        resolve_docs_path(
-            cli.docs.as_ref(),
-            working_dir.map(|p| p.as_path()),
+        prompt_context_choice(
+            working_dir.map(std::path::PathBuf::as_path),
             cli.quiet,
             input,
             output,
         )
         .map_err(AudioError::Usage)?
     } else {
-        resolve_context_docs(&effective_context, cli.docs.as_ref(), working_dir.map(|p| p.as_path()))
-            .map_err(AudioError::Usage)?
+        cli.context.clone()
     };
+    let docs = if effective_context.is_empty() {
+        resolve_docs_path(
+            cli.docs.as_ref(),
+            working_dir.map(std::path::PathBuf::as_path),
+            cli.quiet,
+            input,
+            output,
+        )
+        .map_err(AudioError::Usage)?
+    } else {
+        resolve_context_docs(
+            &effective_context,
+            cli.docs.as_ref(),
+            working_dir.map(std::path::PathBuf::as_path),
+        )
+        .map_err(AudioError::Usage)?
+    };
+    let output_dir = resolve_output_dir(cli);
     let request = build_meeting_request(
         inputs_vec,
-        cli.asr.as_deref(),
-        cli.model.as_deref(),
-        cli.device.as_deref(),
-        docs.as_ref(),
-        resolve_output_dir(cli).as_ref(),
-        working_dir,
-        overwrite,
-        cli.no_ai,
-        cli.ignore_raw,
+        &PlanCliOpts {
+            asr: cli.asr.as_deref(),
+            model: cli.model.as_deref(),
+            device: cli.device.as_deref(),
+            docs: docs.as_ref(),
+            output_dir: output_dir.as_ref(),
+            working_dir,
+            overwrite,
+            no_ai: cli.no_ai,
+            ignore_raw: cli.ignore_raw,
+        },
         extra_participants.as_ref(),
-        alignment_mode.map(|m| m.as_str()),
+        alignment_mode.map(vd_audio::AlignmentModeChoice::as_str),
     );
     submit_and_report(cli, endpoint, "plan.meeting", "meeting", request)
 }
@@ -268,36 +297,48 @@ fn run_batch(
     // One leftovers decision for the whole batch.
     let overwrite = resolve_overwrite_for(cli, files, working_dir, input, output)?;
     let effective_context = if cli.context.is_empty() {
-        prompt_context_choice(working_dir.map(|p| p.as_path()), cli.quiet, input, output)
-            .map_err(AudioError::Usage)?
-    } else {
-        cli.context.clone()
-    };
-    let docs = if effective_context.is_empty() {
-        resolve_docs_path(
-            cli.docs.as_ref(),
-            working_dir.map(|p| p.as_path()),
+        prompt_context_choice(
+            working_dir.map(std::path::PathBuf::as_path),
             cli.quiet,
             input,
             output,
         )
         .map_err(AudioError::Usage)?
     } else {
-        resolve_context_docs(&effective_context, cli.docs.as_ref(), working_dir.map(|p| p.as_path()))
-            .map_err(AudioError::Usage)?
+        cli.context.clone()
     };
+    let docs = if effective_context.is_empty() {
+        resolve_docs_path(
+            cli.docs.as_ref(),
+            working_dir.map(std::path::PathBuf::as_path),
+            cli.quiet,
+            input,
+            output,
+        )
+        .map_err(AudioError::Usage)?
+    } else {
+        resolve_context_docs(
+            &effective_context,
+            cli.docs.as_ref(),
+            working_dir.map(std::path::PathBuf::as_path),
+        )
+        .map_err(AudioError::Usage)?
+    };
+    let output_dir = resolve_output_dir(cli);
     for media in files {
         let request = build_audio_request(
             media,
-            cli.asr.as_deref(),
-            cli.model.as_deref(),
-            cli.device.as_deref(),
-            docs.as_ref(),
-            resolve_output_dir(cli).as_ref(),
-            working_dir,
-            overwrite,
-            cli.no_ai,
-            cli.ignore_raw,
+            &PlanCliOpts {
+                asr: cli.asr.as_deref(),
+                model: cli.model.as_deref(),
+                device: cli.device.as_deref(),
+                docs: docs.as_ref(),
+                output_dir: output_dir.as_ref(),
+                working_dir,
+                overwrite,
+                no_ai: cli.no_ai,
+                ignore_raw: cli.ignore_raw,
+            },
         );
         submit_and_report(cli, endpoint, "plan.audio", "audio", request)?;
     }
@@ -354,8 +395,7 @@ fn submit_and_report(
             }
         }
         return Err(AudioError::JobFailed(format!(
-            "job {} failed: {}",
-            job_id, reason
+            "job {job_id} failed: {reason}"
         )));
     }
 
@@ -370,8 +410,7 @@ fn submit_and_report(
         vd_audio::progress::emit_done(&progress);
     }
 
-    let artifacts =
-        list_artifacts(endpoint, &job_id).map_err(AudioError::RuntimeUnreachable)?;
+    let artifacts = list_artifacts(endpoint, &job_id).map_err(AudioError::RuntimeUnreachable)?;
     print_json_or_text(cli, &artifacts);
     Ok(())
 }
@@ -394,9 +433,12 @@ fn print_events_tail(events: &serde_json::Value) {
 
 fn print_json_or_text(cli: &Cli, value: &serde_json::Value) {
     if cli.json {
-        println!("{}", serde_json::to_string_pretty(value).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(value).unwrap_or_default()
+        );
     } else {
-        println!("{}", value);
+        println!("{value}");
     }
 }
 
@@ -441,7 +483,12 @@ fn run_prune(
     .map_err(AudioError::RuntimeUnreachable)?;
 
     let statuses: Vec<&str> = status
-        .map(|s| s.split(',').map(str::trim).filter(|s| !s.is_empty()).collect())
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
         .unwrap_or_default();
     let older_than_secs = older_than
         .map(parse_duration_secs)
@@ -473,17 +520,10 @@ fn run_prune(
         let mut stdin_lock = stdin.lock();
         let mut stdout = io::stdout();
         let options = ["Delete these jobs", "Cancel (keep them)"];
-        let prompt = format!(
-            "Prune {} job(s) — this cannot be undone.",
-            candidates.len()
-        );
+        let prompt = format!("Prune {} job(s) — this cannot be undone.", candidates.len());
         match vd_cli::choose(&prompt, &options, Some(1), &mut stdin_lock, &mut stdout) {
             Ok(0) => {}
-            Ok(_) => {
-                println!("aborted");
-                return Ok(());
-            }
-            Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => {
+            Ok(_) | Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => {
                 println!("aborted");
                 return Ok(());
             }
@@ -517,19 +557,21 @@ fn run_cancel(cli: &Cli, id: Option<&str>, yes: bool) -> Result<(), AudioError> 
     )
     .map_err(AudioError::RuntimeUnreachable)?;
 
-    let job_id = match id {
-        Some(id) => id.to_string(),
-        None => {
-            let jobs = list_jobs(&endpoint).map_err(AudioError::RuntimeUnreachable)?;
-            latest_active_job_id(&jobs).ok_or_else(|| {
-                AudioError::Usage("no running or queued job to cancel".into())
-            })?
-        }
+    let job_id = if let Some(id) = id {
+        id.to_string()
+    } else {
+        let jobs = list_jobs(&endpoint).map_err(AudioError::RuntimeUnreachable)?;
+        latest_active_job_id(&jobs)
+            .ok_or_else(|| AudioError::Usage("no running or queued job to cancel".into()))?
     };
 
     let preview = job_status(&endpoint, &job_id).map_err(AudioError::RuntimeUnreachable)?;
 
-    if !yes {
+    if yes {
+        for line in cancel_status_lines(&preview) {
+            eprintln!("{line}");
+        }
+    } else {
         for line in cancel_status_lines(&preview) {
             eprintln!("{line}");
         }
@@ -542,10 +584,6 @@ fn run_cancel(cli: &Cli, id: Option<&str>, yes: bool) -> Result<(), AudioError> 
         if !line.trim().eq_ignore_ascii_case("y") {
             println!("aborted");
             return Ok(());
-        }
-    } else {
-        for line in cancel_status_lines(&preview) {
-            eprintln!("{line}");
         }
     }
 

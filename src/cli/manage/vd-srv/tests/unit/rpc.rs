@@ -1,7 +1,7 @@
 //! JSON-RPC wire + transport kind tests.
 
 use vd_srv::api::rpc::{Id, Request, Response, JSONRPC_VERSION};
-use vd_srv::api::TransportKind;
+use vd_srv::api::{ResolvedKind, TransportKind};
 
 #[test]
 fn transport_kind_parse() {
@@ -11,6 +11,21 @@ fn transport_kind_parse() {
     assert_eq!(TransportKind::parse("tcp"), Some(TransportKind::Tcp));
     assert_eq!(TransportKind::parse("pipe"), Some(TransportKind::Pipe));
     assert!(TransportKind::parse("nope").is_none());
+}
+
+#[test]
+fn auto_transport_is_uds_on_unix_including_termux() {
+    #[cfg(unix)]
+    {
+        assert_eq!(TransportKind::Auto.resolve(), ResolvedKind::Uds);
+        let prev = std::env::var_os("TERMUX_VERSION");
+        std::env::set_var("TERMUX_VERSION", "0.118");
+        assert_eq!(TransportKind::Auto.resolve(), ResolvedKind::Uds);
+        match prev {
+            Some(v) => std::env::set_var("TERMUX_VERSION", v),
+            None => std::env::remove_var("TERMUX_VERSION"),
+        }
+    }
 }
 
 #[test]

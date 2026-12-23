@@ -5,6 +5,9 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 run_all() {
+  "$root/scripts/test-catalog.sh"
+  "$root/scripts/test-install.sh"
+  "$root/scripts/test-install-windows.sh"
   cargo test -p vd-gigaam
   cargo test -p vd-artifact -p vd-output -p vd-progress -p vd-input
   cargo test -p vd-assets

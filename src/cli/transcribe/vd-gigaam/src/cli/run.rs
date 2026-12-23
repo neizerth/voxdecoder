@@ -2,16 +2,13 @@
 
 use std::path::PathBuf;
 
+use super::run_transcribe::transcribe_resolved;
 use crate::cli::CliError;
 use crate::config::file as config_file;
 use crate::config::resolve::{self, Device, DryRunPlan, OutputFormat, RunOverrides};
-use crate::gigaam::config::{GigaLoadOptions, TranscribeOptions};
-use crate::gigaam::model::{GigaModel, ModelError};
 use crate::output::OutputPathError;
-
-use crate::output::writer;
 use crate::paths;
-use crate::progress::{Progress, ProgressEvent, ProgressMode};
+use crate::progress::{Progress, ProgressMode};
 
 #[derive(Debug, Clone)]
 pub struct RunArgs {
@@ -88,98 +85,7 @@ pub fn execute(args: RunArgs) -> Result<(), CliError> {
     }
 
     let progress = Progress::from_env(args.effective_progress());
-    progress.emit(&ProgressEvent::Start {
-        input: Some(resolved.input.to_str().unwrap_or("")),
-        output: Some(resolved.plan.output.to_str().unwrap_or("")),
-        artifact_type: None,
-        language: None,
-        model: Some(&resolved.plan.model),
-        device: Some(resolved.plan.device.as_str()),
-        path: None,
-    });
-
-    let samples = crate::audio::load_pcm16k_mono(&resolved.input)
-        .map_err(|e| CliError::with_code(1, e.to_string()))?;
-
-    let load_opts = |device: resolve::Device| GigaLoadOptions {
-        model: resolved.plan.model.clone(),
-        device,
-        fp16_encoder: resolved.plan.fp16_encoder,
-        flash: resolved.plan.flash,
-        download_root: resolved.plan.download_root.clone(),
-    };
-    let tx_opts = TranscribeOptions {
-        word_timestamps: resolved.plan.word_timestamps,
-    };
-
-    let allow_cpu_fallback = resolved.plan.device != resolve::Device::Cpu;
-    progress.emit(&ProgressEvent::phase("loading_model", 5));
-    let mut model = match GigaModel::load(load_opts(resolved.plan.device)) {
-        Ok(m) => m,
-        Err(err)
-            if allow_cpu_fallback
-                && crate::metal_fallback::is_metal_resource_error(&err.to_string()) =>
-        {
-            eprintln!("warning: Metal GPU resource failed ({err}); retrying on CPU");
-            progress.emit(&ProgressEvent::phase("loading_model", 5));
-            GigaModel::load(load_opts(resolve::Device::Cpu)).map_err(map_model_err)?
-        }
-        Err(err) => return Err(map_model_err(err)),
-    };
-
-    let emit_chunk = |done: u32, total: u32| {
-        let pct = if total == 0 {
-            55
-        } else {
-            10 + ((done.saturating_mul(85)) / total).min(85) as u8
-        };
-        progress.emit(&ProgressEvent::phase_segment(
-            "transcribing",
-            pct,
-            done,
-            total,
-        ));
-    };
-
-    progress.emit(&ProgressEvent::phase_segment("transcribing", 10, 0, 1));
-    let transcript = match model.transcribe_with_progress(
-        &samples,
-        tx_opts.clone(),
-        |d, t| emit_chunk(d, t),
-    ) {
-        Ok(t) => t,
-        Err(err)
-            if allow_cpu_fallback
-                && crate::metal_fallback::is_metal_resource_error(&err.to_string()) =>
-        {
-            eprintln!("warning: Metal GPU resource failed ({err}); retrying on CPU");
-            drop(model);
-            progress.emit(&ProgressEvent::phase("loading_model", 5));
-            model = GigaModel::load(load_opts(resolve::Device::Cpu)).map_err(map_model_err)?;
-            progress.emit(&ProgressEvent::phase_segment("transcribing", 10, 0, 1));
-            model
-                .transcribe_with_progress(&samples, tx_opts, |d, t| emit_chunk(d, t))
-                .map_err(map_model_err)?
-        }
-        Err(err) => return Err(map_model_err(err)),
-    };
-    writer::write_outputs(
-        &resolved.plan.output,
-        resolved.plan.segments.as_deref(),
-        resolved.format,
-        &transcript,
-    )
-    .map_err(|e| CliError::with_code(1, e.to_string()))?;
-
-    progress.emit(&ProgressEvent::Done {
-        output: Some(resolved.plan.output.to_str().unwrap_or("")),
-        model: None,
-        path: None,
-        duration_sec: None,
-        char_count: Some(transcript.text.chars().count()),
-    });
-
-    Ok(())
+    transcribe_resolved(&resolved, &progress)
 }
 
 fn print_dry_run(plan: &DryRunPlan, json: bool) {
@@ -210,11 +116,4 @@ fn on_off(v: bool) -> &'static str {
 
 fn map_path_err(err: OutputPathError) -> CliError {
     CliError::with_code(err.exit_code(), err.to_string())
-}
-
-fn map_model_err(err: ModelError) -> CliError {
-    match &err {
-        ModelError::Weights(_) | ModelError::Load(_) => CliError::with_code(4, err.to_string()),
-        ModelError::Transcribe(_) => CliError::with_code(1, err.to_string()),
-    }
 }

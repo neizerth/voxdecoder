@@ -16,11 +16,11 @@ fn bin() -> assert_cmd::Command {
 fn fixture_wav() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/audio/silence_0.2s.wav")
 }
-
+#[cfg(test)]
 fn isolated_env(dir: &TempDir) -> (PathBuf, PathBuf) {
     let config = dir.path().join("config.toml");
     let models = dir.path().join("models");
-    fs::create_dir_all(&models).unwrap();
+    fs::create_dir_all(&models).unwrap_or_else(|e| panic!("mkdir {}: {e}", models.display()));
     (config, models)
 }
 
@@ -83,14 +83,7 @@ fn e2e_dry_run_text_plan() {
     let mut cmd = bin();
     with_isolation(&mut cmd, &config, &models);
     #[allow(unused_mut)]
-    let mut args = vec![
-        "run",
-        "-i",
-        wav.to_str().unwrap(),
-        "-m",
-        "ctc",
-        "--dry-run",
-    ];
+    let mut args = vec!["run", "-i", wav.to_str().unwrap(), "-m", "ctc", "--dry-run"];
     #[cfg(not(target_os = "macos"))]
     args.insert(args.len() - 2, "--flash");
     let assert = cmd.args(&args).assert().success();
@@ -234,13 +227,7 @@ fn e2e_config_overrides_dry_run_defaults() {
     let mut cmd = bin();
     with_isolation(&mut cmd, &config, &models);
     let assert = cmd
-        .args([
-            "run",
-            "-i",
-            wav.to_str().unwrap(),
-            "--dry-run",
-            "--json",
-        ])
+        .args(["run", "-i", wav.to_str().unwrap(), "--dry-run", "--json"])
         .assert()
         .success();
     let plan: Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
@@ -386,7 +373,7 @@ fn e2e_ctc_converted_smoke_if_present() {
             "cpu",
             "--overwrite",
         ])
-        .timeout(std::time::Duration::from_secs(180))
+        .timeout(std::time::Duration::from_mins(3))
         .assert()
         .success();
     assert!(out.is_file());

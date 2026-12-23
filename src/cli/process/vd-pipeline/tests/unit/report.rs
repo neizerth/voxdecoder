@@ -19,7 +19,7 @@ fn rfc3339_epoch() {
 
 #[test]
 fn rfc3339_known() {
-    let t = UNIX_EPOCH + Duration::from_secs(1_785_664_800);
+    let t = UNIX_EPOCH + Duration::from_hours(496_018);
     assert_eq!(format_rfc3339(t), "2026-08-02T10:00:00.000Z");
 }
 

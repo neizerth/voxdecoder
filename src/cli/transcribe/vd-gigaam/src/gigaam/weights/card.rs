@@ -59,13 +59,15 @@ impl ModelCard {
     }
 
     pub fn blank_id(&self) -> u32 {
-        if let Some(pieces) = &self.decoding.pieces {
-            pieces.len() as u32
-        } else if let Some(vocab) = &self.decoding.vocabulary {
-            vocab.len() as u32
-        } else {
-            self.head.num_classes.saturating_sub(1) as u32
-        }
+        self.decoding
+            .pieces
+            .as_ref()
+            .map(Vec::len)
+            .or_else(|| self.decoding.vocabulary.as_ref().map(Vec::len))
+            .map_or_else(
+                || u32::try_from(self.head.num_classes.saturating_sub(1)).unwrap_or(u32::MAX),
+                |n| u32::try_from(n).unwrap_or(u32::MAX),
+            )
     }
 
     pub fn decode_tokens(&self, ids: &[u32]) -> String {

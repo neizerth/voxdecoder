@@ -46,7 +46,7 @@ fn artifact_id_wires_path() {
         progress_snapshot: None,
     };
     exec.run(&resolved).unwrap();
-    let calls = binder.calls.lock().unwrap();
+    let calls = binder.calls.lock().unwrap().clone();
     assert_eq!(calls[0].input, PathBuf::from("/work/a.ogg"));
     assert_eq!(calls[1].input, PathBuf::from("/work/transcript.txt"));
 }
@@ -109,18 +109,18 @@ fn dotted_meeting_ids_wire_across_parallel_branches() {
         progress_snapshot: None,
     };
     exec.run(&resolved).unwrap();
-    let calls = binder.calls.lock().unwrap();
+    let calls = binder.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 4);
 
     let igor_cased = calls
         .iter()
-        .find(|c| c.input == PathBuf::from("/work/igor.txt"))
+        .find(|c| c.input == *"/work/igor.txt")
         .expect("igor.cased must read igor.transcript artifact path");
     assert_eq!(igor_cased.capability, Capability::FixCasing);
 
     let vladimir_cased = calls
         .iter()
-        .find(|c| c.input == PathBuf::from("/work/vladimir.txt"))
+        .find(|c| c.input == *"/work/vladimir.txt")
         .expect("vladimir.cased must read vladimir.transcript artifact path");
     assert_eq!(vladimir_cased.capability, Capability::FixCasing);
 

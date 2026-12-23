@@ -52,14 +52,15 @@ pub struct GigaModel {
 
 impl GigaModel {
     pub fn load(options: GigaLoadOptions) -> Result<Self, ModelError> {
-        let paths = weights::resolve_converted(&options.download_root, &options.model)
-            .map_err(|e| match e {
+        let paths = weights::resolve_converted(&options.download_root, &options.model).map_err(
+            |e| match e {
                 WeightsError::NotFound(p) => ModelError::Load(format!(
-                    "converted SafeTensors not found at {} — run scripts/convert_ckpt.py on the .ckpt",
+                    "converted SafeTensors not found at {} — run vd-gigaam install",
                     p.display()
                 )),
                 other => ModelError::Weights(other),
-            })?;
+            },
+        )?;
 
         let card = ModelCard::load(&paths.card).map_err(ModelError::Load)?;
         if card.decoder != "ctc" {
@@ -70,10 +71,10 @@ impl GigaModel {
         }
 
         let device = pick_device(&options)?;
-        let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(&[paths.safetensors.as_path()], DType::F32, &device)
-                .map_err(|e| ModelError::Load(e.to_string()))?
-        };
+        let weights =
+            std::fs::read(&paths.safetensors).map_err(|e| ModelError::Load(e.to_string()))?;
+        let vb = VarBuilder::from_buffered_safetensors(weights, DType::F32, &device)
+            .map_err(|e| ModelError::Load(e.to_string()))?;
 
         let enc_cfg = ConformerConfig::from_card(&card);
         let encoder = ConformerEncoder::load(vb.pp("encoder"), enc_cfg, &device)
@@ -124,8 +125,11 @@ impl GigaModel {
     where
         F: FnMut(u32, u32),
     {
-        let ranges =
-            chunk::chunk_ranges_with_context(samples.len(), chunk::MAX_CHUNK_SAMPLES, chunk::CONTEXT_SAMPLES);
+        let ranges = chunk::chunk_ranges_with_context(
+            samples.len(),
+            chunk::MAX_CHUNK_SAMPLES,
+            chunk::CONTEXT_SAMPLES,
+        );
         if ranges.is_empty() {
             return Ok(Transcript {
                 text: String::new(),
@@ -237,7 +241,13 @@ impl GigaModel {
         let core_lo = core_start as f64 - ctx_start;
         let core_hi = core_end as f64 - ctx_start;
 
-        let all_words = frames_to_words(&self.card, &token_ids, &token_frames, samples.len(), enc_len);
+        let all_words = frames_to_words(
+            &self.card,
+            &token_ids,
+            &token_frames,
+            samples.len(),
+            enc_len,
+        );
         let sr = f64::from(self.mel.sample_rate);
         let mut all_words = trim_words_to_core(all_words, core_lo, core_hi, sr);
         for w in &mut all_words {
@@ -263,7 +273,11 @@ impl GigaModel {
             }]
         };
 
-        let words = if opts.word_timestamps { Some(all_words) } else { None };
+        let words = if opts.word_timestamps {
+            Some(all_words)
+        } else {
+            None
+        };
 
         Ok(Transcript {
             text,
@@ -281,7 +295,7 @@ fn trim_words_to_core(words: Vec<Word>, core_lo: f64, core_hi: f64, sample_rate:
     words
         .into_iter()
         .filter(|w| {
-            let mid = (w.start + w.end) / 2.0 * sample_rate;
+            let mid = f64::midpoint(w.start, w.end) * sample_rate;
             mid >= core_lo && mid < core_hi
         })
         .collect()
@@ -343,12 +357,30 @@ fn frames_to_words(
     words
 }
 
+/// Open the Candle device for a resolved `--device` request.
+pub fn open_device(requested: crate::config::resolve::Device) -> Result<Device, ModelError> {
+    pick_device(&GigaLoadOptions {
+        model: String::new(),
+        device: requested,
+        fp16_encoder: true,
+        flash: false,
+        download_root: std::path::PathBuf::new(),
+    })
+}
+
 fn pick_device(options: &GigaLoadOptions) -> Result<Device, ModelError> {
     use crate::config::resolve::Device as Dev;
     match options.device {
         Dev::Cpu => Ok(Device::Cpu),
-        #[cfg(not(target_os = "macos"))]
-        Dev::Cuda => Device::new_cuda(0).map_err(|e| ModelError::Load(e.to_string())),
+        #[cfg(all(feature = "cuda", not(any(target_os = "macos", target_os = "android"))))]
+        Dev::Cuda => {
+            if !crate::platform::cuda_supported() {
+                return Err(ModelError::Load(
+                    "CUDA is not available on this platform".into(),
+                ));
+            }
+            Device::new_cuda(0).map_err(|e| ModelError::Load(e.to_string()))
+        }
         #[cfg(all(target_os = "macos", feature = "metal"))]
         Dev::Metal => Device::new_metal(0).map_err(|e| ModelError::Load(e.to_string())),
         Dev::Auto => {
@@ -358,10 +390,12 @@ fn pick_device(options: &GigaLoadOptions) -> Result<Device, ModelError> {
                     return Ok(d);
                 }
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "cuda", not(any(target_os = "macos", target_os = "android"))))]
             {
-                if let Ok(d) = Device::new_cuda(0) {
-                    return Ok(d);
+                if crate::platform::cuda_device_available() {
+                    if let Ok(d) = Device::new_cuda(0) {
+                        return Ok(d);
+                    }
                 }
             }
             Ok(Device::Cpu)

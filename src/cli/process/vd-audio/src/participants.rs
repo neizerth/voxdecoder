@@ -91,9 +91,7 @@ pub fn parse_extra_participants(s: &str) -> Result<Vec<ExtraParticipant>, String
                     'f' => gender = Some("female"),
                     'c' => is_child = true,
                     other => {
-                        return Err(format!(
-                            "unknown marker {other:?} in {entry:?} — use m/f/c"
-                        ))
+                        return Err(format!("unknown marker {other:?} in {entry:?} — use m/f/c"))
                     }
                 }
             }
@@ -114,9 +112,10 @@ pub struct AdditionalParticipants {
     pub named: Vec<ExtraParticipant>,
 }
 
-/// Ask whether the meeting had participants beyond the confirmed/recorded tracks, and if so,
-/// how many and (optionally) their names + gender/child. Returns `Ok(None)` when the user says
-/// no — the common case, kept to one short question.
+/// Ask whether the meeting had extra participants.
+///
+/// If yes, collect how many and optional names + gender/child. Returns
+/// `Ok(None)` when the user says no — the common case, one short question.
 pub fn prompt_additional_participants<R: BufRead, W: Write>(
     input: &mut R,
     output: &mut W,
@@ -130,8 +129,7 @@ pub fn prompt_additional_participants<R: BufRead, W: Write>(
         output,
     ) {
         Ok(1) => true,
-        Ok(_) => false,
-        Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => false,
+        Ok(_) | Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => false,
         Err(vd_cli::ChooseError::Invalid(s)) => return Err(format!("invalid choice: {s}")),
     };
     if !has_more {
@@ -153,7 +151,11 @@ pub fn prompt_additional_participants<R: BufRead, W: Write>(
         "Optional: name any of them, comma-separated. Format: Name[:tag] — tag letters:"
     )
     .ok();
-    writeln!(output, "  m = male, f = female, c = child (combine freely, e.g. fc)").ok();
+    writeln!(
+        output,
+        "  m = male, f = female, c = child (combine freely, e.g. fc)"
+    )
+    .ok();
     writeln!(
         output,
         "This won't change diarization itself — it only labels the transcript once a voice \
@@ -205,10 +207,7 @@ mod tests {
 
     #[test]
     fn parse_count_open_ended() {
-        assert_eq!(
-            parse_count_hint("8+"),
-            Ok(CountHint { min: 8, max: None })
-        );
+        assert_eq!(parse_count_hint("8+"), Ok(CountHint { min: 8, max: None }));
     }
 
     #[test]

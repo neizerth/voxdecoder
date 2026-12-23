@@ -1,10 +1,9 @@
 //! Job Executor — recursive workflow (`sequence` / `parallel`) over capability leaves.
-
 mod bind;
+mod lock;
 mod resources;
 mod subprocess;
 mod timemap;
-
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -15,13 +14,16 @@ use std::time::{Instant, SystemTime};
 use vd_progress::{Progress, ProgressMode};
 
 use crate::artifacts::ArtifactRegistry;
-use crate::job::{resolve, ArgValue, ArtifactRef, Capability, ResolvedJob, WorkflowPlan};
+use crate::job::{
+    resolve, ArgValue, ArtifactRef, Capability, ResolvedJob, ResolvedStep, WorkflowPlan,
+};
 use crate::report::{
     self, duration_ms, format_rfc3339, make_step_report, ExecutionReport, JobReportStatus,
     StepReport, StepReportStatus,
 };
 use crate::status;
 
+use lock::lock_mutex;
 use resources::{resolve_job_capacity, step_resource_need, ResourcePool};
 
 pub use bind::{Binder, InvokeRequest, InvokeResult};
@@ -55,7 +57,7 @@ pub struct ExecOutcome {
 #[derive(Debug)]
 pub struct ExecFailure {
     pub error: ExecError,
-    pub report: ExecutionReport,
+    pub report: Box<ExecutionReport>,
 }
 
 impl ExecFailure {
@@ -92,10 +94,10 @@ struct RunState {
 
 impl<B: Binder + Sync> Executor<B> {
     pub fn run(&self, resolved: &ResolvedJob) -> Result<ExecOutcome, ExecFailure> {
-        let progress = match &self.progress_snapshot {
-            Some(path) => Progress::with_snapshot(self.progress, path.clone()),
-            None => Progress::new(self.progress),
-        };
+        let progress = self.progress_snapshot.as_ref().map_or_else(
+            || Progress::new(self.progress),
+            |path| Progress::with_snapshot(self.progress, path.clone()),
+        );
         let total = resolved.steps.len() as u32;
         let audio = resolved.job.input.audio.as_deref();
         let model = status::engine_from_steps(&resolved.steps);
@@ -128,7 +130,10 @@ impl<B: Binder + Sync> Executor<B> {
             &mut state,
         ) {
             let report = finish_report(resolved, wall_start, started, state.step_reports, true);
-            return Err(ExecFailure { error: e, report });
+            return Err(ExecFailure {
+                error: e,
+                report: Box::new(report),
+            });
         }
 
         let report = finish_report(
@@ -138,12 +143,12 @@ impl<B: Binder + Sync> Executor<B> {
             state.step_reports,
             state.any_failed,
         );
-        let out = match state.last_out {
-            Some(p) => p,
-            None => {
-                let err = ExecError::Other("job produced no output".into());
-                return Err(ExecFailure { error: err, report });
-            }
+        let Some(out) = state.last_out else {
+            let err = ExecError::Other("job produced no output".into());
+            return Err(ExecFailure {
+                error: err,
+                report: Box::new(report),
+            });
         };
         status::emit_done(&progress, Some(&out), started.elapsed().as_secs_f64());
         Ok(ExecOutcome {
@@ -258,42 +263,40 @@ impl<B: Binder + Sync> Executor<B> {
                             &pool,
                             &mut branch,
                         );
-                        reports.lock().unwrap().extend(branch.step_reports);
-                        branch_regs.lock().unwrap().push(branch.artifacts);
-                        branch_last.lock().unwrap().push(branch.last_out);
+                        lock_mutex(&reports).extend(branch.step_reports);
+                        lock_mutex(&branch_regs).push(branch.artifacts);
+                        lock_mutex(&branch_last).push(branch.last_out);
                         if branch.any_failed {
-                            *any_failed.lock().unwrap() = true;
+                            *lock_mutex(&any_failed) = true;
                         }
                         if let Err(e) = r {
-                            errors.lock().unwrap().push(e.to_string());
+                            lock_mutex(&errors).push(e.to_string());
                         }
                     });
                 }
             });
         }
 
-        for reg in branch_regs.lock().unwrap().drain(..) {
+        for reg in lock_mutex(&branch_regs).drain(..) {
             state.artifacts.merge(reg);
         }
-        for rep in reports.lock().unwrap().drain(..) {
+        for rep in lock_mutex(&reports).drain(..) {
             state.step_reports.push(rep);
             state.completed += 1;
         }
-        for last in branch_last.lock().unwrap().drain(..) {
-            if let Some(p) = last {
-                state.prev = Some(p.clone());
-                state.last_out = Some(p);
-            }
+        for p in lock_mutex(&branch_last).drain(..).flatten() {
+            state.prev = Some(p.clone());
+            state.last_out = Some(p);
         }
 
-        if *any_failed.lock().unwrap() {
+        if *lock_mutex(&any_failed) {
             state.any_failed = true;
         }
-        let errs = errors.lock().unwrap();
-        if let Some(msg) = errs.first() {
+        let first_err = lock_mutex(&errors).first().cloned();
+        if let Some(msg) = first_err {
             state.any_failed = true;
             if !continue_on_error {
-                return Err(ExecError::Step(msg.clone()));
+                return Err(ExecError::Step(msg));
             }
         }
         Ok(())
@@ -316,18 +319,7 @@ impl<B: Binder + Sync> Executor<B> {
         let overall = status::overall_percent(state.completed, total);
 
         if step.skip {
-            let now = SystemTime::now();
-            status::emit_step_skipped(progress, step, total, overall);
-            state.step_reports.push(make_step_report(
-                step,
-                StepReportStatus::Skipped,
-                now,
-                now,
-                std::time::Duration::ZERO,
-                None,
-                &[],
-            ));
-            state.completed += 1;
+            skip_leaf(progress, state, step, total, overall);
             return Ok(());
         }
 
@@ -341,20 +333,7 @@ impl<B: Binder + Sync> Executor<B> {
         ) {
             Ok(p) => p,
             Err(e) => {
-                let err = ExecError::Step(e.to_string());
-                status::emit_error(progress, "step_failed", &err.to_string());
-                let now = SystemTime::now();
-                state.step_reports.push(make_step_report(
-                    step,
-                    StepReportStatus::Failed,
-                    now,
-                    now,
-                    std::time::Duration::ZERO,
-                    None,
-                    &[],
-                ));
-                state.any_failed = true;
-                return Err(err);
+                return Err(fail_leaf_now(progress, state, step, e.to_string(), None));
             }
         };
 
@@ -362,97 +341,36 @@ impl<B: Binder + Sync> Executor<B> {
         live.input = Some(input.clone());
         status::emit_step_start(progress, &live, total, overall);
 
-        let mut options = step.options.clone();
-        if step.capability == Capability::Postprocess {
-            if let Err(e) =
-                resolve_postprocess_inputs(&mut options, &artifacts_map, &resolved.working_dir)
-            {
-                let err = ExecError::Step(e);
-                status::emit_error(progress, "step_failed", &err.to_string());
-                let now = SystemTime::now();
-                state.step_reports.push(make_step_report(
+        let options = match prepare_leaf_options(
+            step,
+            job_step,
+            &artifacts_map,
+            &resolved.working_dir,
+            state.active_timemap.as_ref(),
+        ) {
+            Ok(options) => options,
+            Err(e) => {
+                return Err(fail_leaf_now(
+                    progress,
+                    state,
                     step,
-                    StepReportStatus::Failed,
-                    now,
-                    now,
-                    std::time::Duration::ZERO,
-                    Some(&input),
-                    &[],
+                    e,
+                    Some(input.as_path()),
                 ));
-                state.any_failed = true;
-                return Err(err);
             }
-        }
-        if step.capability == Capability::MeetingMerge {
-            if let Err(e) = resolve_meeting_merge_inputs(
-                &mut options,
-                job_step,
-                &artifacts_map,
-                &resolved.working_dir,
-            ) {
-                let err = ExecError::Step(e);
-                status::emit_error(progress, "step_failed", &err.to_string());
-                let now = SystemTime::now();
-                state.step_reports.push(make_step_report(
-                    step,
-                    StepReportStatus::Failed,
-                    now,
-                    now,
-                    std::time::Duration::ZERO,
-                    Some(&input),
-                    &[],
-                ));
-                state.any_failed = true;
-                return Err(err);
-            }
-        }
-        if step.capability == Capability::FixLayout
-            && options.get("use_timemap").and_then(ArgValue::as_bool) != Some(false)
-        {
-            if let Some(tm) = &state.active_timemap {
-                options
-                    .entry("timemap".into())
-                    .or_insert_with(|| ArgValue::String(tm.display().to_string()));
-            }
-        }
-
-        // Clear stale processed/total/unit from whatever the previous node last
-        // reported before invoking this one: `progress.json` is one file for the
-        // whole job (not per-node), and `write_snapshot` only overwrites those
-        // fields when the event actually carries span/segment/bytes — a node
-        // that never reports fine-grained progress itself (e.g. `meeting-merge`,
-        // a single synchronous call with no ticks) would otherwise silently keep
-        // showing the *previous* node's numbers (and a frozen, wrong ETA) for
-        // its entire run. Percent still reflects the real step boundary.
-        progress.emit(&vd_progress::ProgressEvent::Phase {
-            phase: step.capability.as_str(),
-            percent: Some(overall),
-            span: None,
-            span_total: None,
-            segment: None,
-            segment_total: None,
-            bytes_done: None,
-            bytes_total: None,
-        });
-
-        let req = InvokeRequest {
-            capability: step.capability,
-            step_id: step.id.clone(),
-            cache_key: resolved.cache_key.clone(),
-            working_dir: resolved.working_dir.clone(),
-            input: input.clone(),
-            output: step.output.clone(),
-            output_dir: resolved.job.output.dir.clone(),
-            context_assets: resolved.job.context.assets.clone(),
-            options,
-            progress_snapshot: self.progress_snapshot.clone(),
-            progress_step_base: Some(overall),
-            progress_step_span: Some(if total == 0 {
-                100
-            } else {
-                (100 / total).max(1) as u8
-            }),
         };
+
+        emit_leaf_phase(progress, step, overall);
+
+        let req = leaf_invoke_request(
+            step,
+            resolved,
+            &input,
+            options,
+            overall,
+            total,
+            self.progress_snapshot.clone(),
+        );
 
         // Contended classes (metal_gpu, …) serialize even when parallel branches fan out.
         let need = step_resource_need(step, job_step);
@@ -461,92 +379,258 @@ impl<B: Binder + Sync> Executor<B> {
         let queued_at = SystemTime::now();
         let step_t0 = Instant::now();
         match self.binder.invoke(&req) {
-            Ok(result) => {
-                let step_elapsed = step_t0.elapsed();
-                let step_end = SystemTime::now();
-
-                if step.capability == Capability::Preprocess {
-                    if let Some(tm) = result.outputs.get("timemap") {
-                        state.active_timemap = Some(tm.clone());
-                    }
-                }
-
-                // ADR §6: remap timeline artifacts from processed → original clock.
-                if matches!(
-                    step.capability,
-                    Capability::Transcribe | Capability::Diarize
-                ) {
-                    if let Some(tm_path) = state.active_timemap.clone() {
-                        let map = timemap::load_timemap(&tm_path)?;
-                        timemap::remap_timeline_outputs(
-                            &result.primary_output,
-                            &result.outputs,
-                            &map,
-                        )?;
-                    }
-                }
-
-                state.artifacts.publish_step(
-                    step.capability,
-                    step.id.as_deref(),
-                    &step.produces,
-                    &result.primary_output,
-                    &result.outputs,
-                );
-                for (name, path) in &step.outputs {
-                    state.artifacts.insert(
-                        name.clone(),
-                        step.capability.default_artifact_kind(),
-                        path.clone(),
-                    );
-                }
-                let mut outs = vec![result.primary_output.clone()];
-                outs.extend(result.outputs.values().cloned());
-                state.step_reports.push(make_step_report(
-                    step,
-                    StepReportStatus::Ok,
-                    queued_at,
-                    step_end,
-                    step_elapsed,
-                    Some(&input),
-                    &outs,
-                ));
-                state.prev = Some(result.primary_output.clone());
-                state.last_out = Some(result.primary_output.clone());
-                state.completed += 1;
-                let overall_done = status::overall_percent(state.completed, total);
-                status::emit_step_done(
-                    progress,
-                    &live,
-                    total,
-                    overall_done,
-                    &result.primary_output,
-                );
-                Ok(())
-            }
-            Err(e) => {
-                let step_elapsed = step_t0.elapsed();
-                let step_end = SystemTime::now();
-                status::emit_error(progress, "step_failed", &e.to_string());
-                state.step_reports.push(make_step_report(
-                    step,
-                    StepReportStatus::Failed,
-                    queued_at,
-                    step_end,
-                    step_elapsed,
-                    Some(&input),
-                    &[],
-                ));
-                state.any_failed = true;
-                state.completed += 1;
-                if continue_on_error {
-                    Ok(())
-                } else {
-                    Err(e)
-                }
-            }
+            Ok(result) => finish_leaf_ok(LeafFinish {
+                progress,
+                state,
+                step,
+                live: &live,
+                total,
+                input: &input,
+                queued_at,
+                step_t0,
+                result,
+            }),
+            Err(e) => finish_leaf_err(
+                progress,
+                state,
+                step,
+                &input,
+                queued_at,
+                step_t0,
+                continue_on_error,
+                e,
+            ),
         }
     }
+}
+
+fn skip_leaf(
+    progress: &Progress,
+    state: &mut RunState,
+    step: &ResolvedStep,
+    total: u32,
+    overall: u8,
+) {
+    let now = SystemTime::now();
+    status::emit_step_skipped(progress, step, total, overall);
+    state.step_reports.push(make_step_report(
+        step,
+        StepReportStatus::Skipped,
+        now,
+        now,
+        std::time::Duration::ZERO,
+        None,
+        &[],
+    ));
+    state.completed += 1;
+}
+
+fn prepare_leaf_options(
+    step: &ResolvedStep,
+    job_step: &crate::job::Step,
+    artifacts_map: &HashMap<String, PathBuf>,
+    working_dir: &Path,
+    active_timemap: Option<&PathBuf>,
+) -> Result<BTreeMap<String, ArgValue>, String> {
+    let mut options = step.options.clone();
+    if step.capability == Capability::Postprocess {
+        resolve_postprocess_inputs(&mut options, artifacts_map, working_dir)?;
+    }
+    if step.capability == Capability::MeetingMerge {
+        resolve_meeting_merge_inputs(&mut options, job_step, artifacts_map, working_dir)?;
+    }
+    if step.capability == Capability::FixLayout
+        && options.get("use_timemap").and_then(ArgValue::as_bool) != Some(false)
+    {
+        if let Some(tm) = active_timemap {
+            options
+                .entry("timemap".into())
+                .or_insert_with(|| ArgValue::String(tm.display().to_string()));
+        }
+    }
+    Ok(options)
+}
+
+fn emit_leaf_phase(progress: &Progress, step: &ResolvedStep, overall: u8) {
+    // Clear stale processed/total/unit from whatever the previous node last
+    // reported before invoking this one: `progress.json` is one file for the
+    // whole job (not per-node), and `write_snapshot` only overwrites those
+    // fields when the event actually carries span/segment/bytes — a node
+    // that never reports fine-grained progress itself (e.g. `meeting-merge`,
+    // a single synchronous call with no ticks) would otherwise silently keep
+    // showing the *previous* node's numbers (and a frozen, wrong ETA) for
+    // its entire run. Percent still reflects the real step boundary.
+    progress.emit(&vd_progress::ProgressEvent::Phase {
+        phase: step.capability.as_str(),
+        percent: Some(overall),
+        span: None,
+        span_total: None,
+        segment: None,
+        segment_total: None,
+        bytes_done: None,
+        bytes_total: None,
+    });
+}
+
+fn leaf_invoke_request(
+    step: &ResolvedStep,
+    resolved: &ResolvedJob,
+    input: &Path,
+    options: BTreeMap<String, ArgValue>,
+    overall: u8,
+    total: u32,
+    progress_snapshot: Option<PathBuf>,
+) -> InvokeRequest {
+    InvokeRequest {
+        capability: step.capability,
+        step_id: step.id.clone(),
+        cache_key: resolved.cache_key.clone(),
+        working_dir: resolved.working_dir.clone(),
+        input: input.to_path_buf(),
+        output: step.output.clone(),
+        output_dir: resolved.job.output.dir.clone(),
+        context_assets: resolved.job.context.assets.clone(),
+        options,
+        progress_snapshot,
+        progress_step_base: Some(overall),
+        progress_step_span: Some(
+            100u32
+                .checked_div(total)
+                .map_or(100, |span| span.max(1) as u8),
+        ),
+    }
+}
+
+struct LeafFinish<'a> {
+    progress: &'a Progress,
+    state: &'a mut RunState,
+    step: &'a ResolvedStep,
+    live: &'a ResolvedStep,
+    total: u32,
+    input: &'a Path,
+    queued_at: SystemTime,
+    step_t0: Instant,
+    result: InvokeResult,
+}
+
+fn finish_leaf_ok(finish: LeafFinish<'_>) -> Result<(), ExecError> {
+    let LeafFinish {
+        progress,
+        state,
+        step,
+        live,
+        total,
+        input,
+        queued_at,
+        step_t0,
+        result,
+    } = finish;
+    let step_elapsed = step_t0.elapsed();
+    let step_end = SystemTime::now();
+
+    if step.capability == Capability::Preprocess {
+        if let Some(tm) = result.outputs.get("timemap") {
+            state.active_timemap = Some(tm.clone());
+        }
+    }
+
+    // ADR §6: remap timeline artifacts from processed → original clock.
+    if matches!(
+        step.capability,
+        Capability::Transcribe | Capability::Diarize
+    ) {
+        if let Some(tm_path) = state.active_timemap.clone() {
+            let map = timemap::load_timemap(&tm_path)?;
+            timemap::remap_timeline_outputs(&result.primary_output, &result.outputs, &map)?;
+        }
+    }
+
+    state.artifacts.publish_step(
+        step.capability,
+        step.id.as_deref(),
+        &step.produces,
+        &result.primary_output,
+        &result.outputs,
+    );
+    for (name, path) in &step.outputs {
+        state.artifacts.insert(
+            name.clone(),
+            step.capability.default_artifact_kind(),
+            path.clone(),
+        );
+    }
+    let mut outs = vec![result.primary_output.clone()];
+    outs.extend(result.outputs.values().cloned());
+    state.step_reports.push(make_step_report(
+        step,
+        StepReportStatus::Ok,
+        queued_at,
+        step_end,
+        step_elapsed,
+        Some(input),
+        &outs,
+    ));
+    state.prev = Some(result.primary_output.clone());
+    state.last_out = Some(result.primary_output.clone());
+    state.completed += 1;
+    let overall_done = status::overall_percent(state.completed, total);
+    status::emit_step_done(progress, live, total, overall_done, &result.primary_output);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_leaf_err(
+    progress: &Progress,
+    state: &mut RunState,
+    step: &ResolvedStep,
+    input: &Path,
+    queued_at: SystemTime,
+    step_t0: Instant,
+    continue_on_error: bool,
+    err: ExecError,
+) -> Result<(), ExecError> {
+    let step_elapsed = step_t0.elapsed();
+    let step_end = SystemTime::now();
+    status::emit_error(progress, "step_failed", &err.to_string());
+    state.step_reports.push(make_step_report(
+        step,
+        StepReportStatus::Failed,
+        queued_at,
+        step_end,
+        step_elapsed,
+        Some(input),
+        &[],
+    ));
+    state.any_failed = true;
+    state.completed += 1;
+    if continue_on_error {
+        Ok(())
+    } else {
+        Err(err)
+    }
+}
+
+fn fail_leaf_now(
+    progress: &Progress,
+    state: &mut RunState,
+    step: &ResolvedStep,
+    message: String,
+    input: Option<&Path>,
+) -> ExecError {
+    let err = ExecError::Step(message);
+    status::emit_error(progress, "step_failed", &err.to_string());
+    let now = SystemTime::now();
+    state.step_reports.push(make_step_report(
+        step,
+        StepReportStatus::Failed,
+        now,
+        now,
+        std::time::Duration::ZERO,
+        input,
+        &[],
+    ));
+    state.any_failed = true;
+    err
 }
 
 fn finish_report(

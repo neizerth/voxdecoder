@@ -1,6 +1,7 @@
 //! Decode WAV via `hound`; other containers via `ffmpeg` (same idea as GigaAM).
 
-use std::path::Path;
+use std::env;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use hound::{SampleFormat, WavReader};
@@ -55,12 +56,47 @@ fn to_mono(samples: &[f32], channels: usize) -> Vec<f32> {
         .collect()
 }
 
+/// `$VD_FFMPEG` if set and present, otherwise `ffmpeg` on `PATH`.
+pub fn find_ffmpeg() -> Result<PathBuf, AudioError> {
+    if let Ok(p) = env::var("VD_FFMPEG") {
+        let path = PathBuf::from(p.trim());
+        if !p.trim().is_empty() && path.is_file() {
+            return Ok(path);
+        }
+        return Err(AudioError::Ffmpeg(format!(
+            "ffmpeg not found at VD_FFMPEG={}",
+            path.display()
+        )));
+    }
+    which_ffmpeg()
+        .ok_or_else(|| AudioError::Ffmpeg("ffmpeg not found on PATH (set VD_FFMPEG)".into()))
+}
+
+fn which_ffmpeg() -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    for dir in env::split_paths(&path) {
+        let candidate = dir.join("ffmpeg");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        #[cfg(windows)]
+        {
+            let exe = dir.join("ffmpeg.exe");
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+    }
+    None
+}
+
 /// Decode via ffmpeg to s16le mono @ 16 kHz (matches GigaAM `load_audio`).
 pub fn decode_ffmpeg(path: &Path) -> Result<Vec<f32>, AudioError> {
     let path_str = path
         .to_str()
         .ok_or_else(|| AudioError::Read("non-utf8 path".into()))?;
-    let output = Command::new("ffmpeg")
+    let ffmpeg = find_ffmpeg()?;
+    let output = Command::new(&ffmpeg)
         .args([
             "-nostdin",
             "-threads",
@@ -78,7 +114,7 @@ pub fn decode_ffmpeg(path: &Path) -> Result<Vec<f32>, AudioError> {
             "-",
         ])
         .output()
-        .map_err(|e| AudioError::Ffmpeg(e.to_string()))?;
+        .map_err(|e| AudioError::Ffmpeg(format!("ffmpeg: {e}")))?;
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);

@@ -72,7 +72,3 @@ impl Binder for &RecordingBinder {
         self.invoke_inner(req)
     }
 }
-
-pub fn nodes(steps: Vec<vd_pipeline::Step>) -> Vec<vd_pipeline::WorkflowNode> {
-    steps.into_iter().map(Into::into).collect()
-}

@@ -6,13 +6,15 @@ use std::path::PathBuf;
 
 /// Get config directory path (~/.config/vd-audio or $XDG_CONFIG_HOME/vd-audio).
 pub fn config_dir() -> Result<PathBuf, String> {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        Ok(PathBuf::from(xdg).join("vd-audio"))
-    } else if let Ok(home) = std::env::var("HOME") {
-        Ok(PathBuf::from(home).join(".config/vd-audio"))
-    } else {
-        Err("neither HOME nor XDG_CONFIG_HOME set".into())
-    }
+    std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .map(|xdg| PathBuf::from(xdg).join("vd-audio"))
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .map(|home| PathBuf::from(home).join(".config/vd-audio"))
+        })
+        .ok_or_else(|| "neither HOME nor XDG_CONFIG_HOME set".into())
 }
 
 /// Get config file path.
@@ -24,10 +26,8 @@ fn config_file() -> Result<PathBuf, String> {
 fn load_config() -> Result<Value, String> {
     let path = config_file()?;
     if path.exists() {
-        let content = fs::read_to_string(&path)
-            .map_err(|e| format!("read config: {}", e))?;
-        serde_json::from_str(&content)
-            .map_err(|e| format!("parse config JSON: {}", e))
+        let content = fs::read_to_string(&path).map_err(|e| format!("read config: {e}"))?;
+        serde_json::from_str(&content).map_err(|e| format!("parse config JSON: {e}"))
     } else {
         Ok(json!({}))
     }
@@ -37,24 +37,22 @@ fn load_config() -> Result<Value, String> {
 fn save_config(cfg: &Value) -> Result<(), String> {
     let path = config_file()?;
     let dir = path.parent().ok_or("no parent directory")?;
-    fs::create_dir_all(dir)
-        .map_err(|e| format!("mkdir: {}", e))?;
-    let content = serde_json::to_string_pretty(cfg)
-        .map_err(|e| format!("serialize config: {}", e))?;
-    fs::write(&path, content)
-        .map_err(|e| format!("write config: {}", e))
+    fs::create_dir_all(dir).map_err(|e| format!("mkdir: {e}"))?;
+    let content =
+        serde_json::to_string_pretty(cfg).map_err(|e| format!("serialize config: {e}"))?;
+    fs::write(&path, content).map_err(|e| format!("write config: {e}"))
 }
 
 /// Render config keys/values as display lines. Errors if the config file's
 /// top-level JSON isn't an object (e.g. hand-edited to an array or scalar).
 fn format_config_list(cfg: &Value) -> Result<Vec<String>, String> {
-    let obj = cfg
-        .as_object()
-        .ok_or_else(|| "config.json is malformed: expected a JSON object at top level".to_string())?;
+    let obj = cfg.as_object().ok_or_else(|| {
+        "config.json is malformed: expected a JSON object at top level".to_string()
+    })?;
     if obj.is_empty() {
         Ok(vec!["No config keys set".to_string()])
     } else {
-        Ok(obj.iter().map(|(k, v)| format!("{}: {}", k, v)).collect())
+        Ok(obj.iter().map(|(k, v)| format!("{k}: {v}")).collect())
     }
 }
 
@@ -62,7 +60,7 @@ fn format_config_list(cfg: &Value) -> Result<Vec<String>, String> {
 pub fn list() -> Result<(), String> {
     let cfg = load_config()?;
     for line in format_config_list(&cfg)? {
-        println!("{}", line);
+        println!("{line}");
     }
     Ok(())
 }
@@ -71,15 +69,16 @@ pub fn list() -> Result<(), String> {
 pub fn get(key: &str) -> Result<(), String> {
     let cfg = load_config()?;
     match cfg.get(key) {
-        Some(value) => println!("{}", value),
+        Some(value) => println!("{value}"),
         None => println!("(not set)"),
     }
     Ok(())
 }
 
-/// Read a single string-valued config key without printing — for callers
-/// that need the value itself (e.g. resolving a CLI flag's default from a
-/// persisted `vdctl config set` value). `None` when unset or non-string.
+/// Read a string-valued config key without printing.
+///
+/// Callers use this to resolve a CLI flag default from a persisted
+/// `vdctl config set` value. `None` when unset or non-string.
 pub fn get_value(key: &str) -> Option<String> {
     let cfg = load_config().ok()?;
     cfg.get(key)?.as_str().map(str::to_string)
@@ -88,12 +87,12 @@ pub fn get_value(key: &str) -> Option<String> {
 /// Set config key to value.
 pub fn set(key: &str, value: &str) -> Result<(), String> {
     let mut cfg = load_config()?;
-    let obj = cfg
-        .as_object_mut()
-        .ok_or_else(|| "config.json is malformed: expected a JSON object at top level".to_string())?;
+    let obj = cfg.as_object_mut().ok_or_else(|| {
+        "config.json is malformed: expected a JSON object at top level".to_string()
+    })?;
     obj.insert(key.to_string(), json!(value));
     save_config(&cfg)?;
-    println!("Set {}: {}", key, value);
+    println!("Set {key}: {value}");
     Ok(())
 }
 

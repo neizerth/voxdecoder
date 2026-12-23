@@ -1,8 +1,6 @@
 //! Mel frontend unit tests.
 
-use vd_gigaam::gigaam::frontend::mel::{
-    extract_log_mel, hz_to_mel_htk, mel_to_hz_htk, MelConfig,
-};
+use vd_gigaam::gigaam::frontend::mel::{extract_log_mel, hz_to_mel_htk, mel_to_hz_htk, MelConfig};
 
 #[test]
 fn gigaam_frame_count_no_center() {

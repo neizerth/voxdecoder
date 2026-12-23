@@ -14,93 +14,96 @@ pub fn resolve_runtime_endpoint(
     tcp: Option<&str>,
 ) -> Result<Endpoint, String> {
     let transport_str = transport
-        .map(|s| s.to_string())
+        .map(std::string::ToString::to_string)
         .or_else(|| std::env::var("VD_TRANSPORT").ok())
         .unwrap_or_else(|| "auto".to_string());
 
     let kind = TransportKind::parse(&transport_str)
-        .ok_or_else(|| format!("unknown transport: {}", transport_str))?;
+        .ok_or_else(|| format!("unknown transport: {transport_str}"))?;
 
-    let tcp_opt = tcp.map(|s| s.to_string()).or_else(|| std::env::var("VD_TCP").ok());
+    let tcp_opt = tcp
+        .map(std::string::ToString::to_string)
+        .or_else(|| std::env::var("VD_TCP").ok());
     let socket_opt = socket
         .cloned()
         .or_else(|| std::env::var("VD_SOCKET").ok().map(PathBuf::from));
 
     let data_dir = vd_srv::paths::data_dir();
 
-    resolve_endpoint(kind, socket_opt.as_deref(), None, tcp_opt.as_deref(), &data_dir)
-        .map_err(|e| e.to_string())
+    resolve_endpoint(
+        kind,
+        socket_opt.as_deref(),
+        None,
+        tcp_opt.as_deref(),
+        &data_dir,
+    )
+}
+
+/// Shared CLI fields for Runtime plan requests.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlanCliOpts<'a> {
+    pub asr: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub device: Option<&'a str>,
+    pub docs: Option<&'a PathBuf>,
+    pub output_dir: Option<&'a PathBuf>,
+    pub working_dir: Option<&'a PathBuf>,
+    pub overwrite: bool,
+    pub no_ai: bool,
+    pub ignore_raw: bool,
 }
 
 /// Build AudioRequest from CLI args. `media` is XOR: a local path or a remote URL — never both
 /// (matches `vd-srv`'s `InputSource` wire shape).
-pub fn build_audio_request(
-    media: &MediaRef,
-    asr: Option<&str>,
-    model: Option<&str>,
-    device: Option<&str>,
-    docs: Option<&PathBuf>,
-    output_dir: Option<&PathBuf>,
-    working_dir: Option<&PathBuf>,
-    overwrite: bool,
-    no_ai: bool,
-    ignore_raw: bool,
-) -> Value {
+pub fn build_audio_request(media: &MediaRef, opts: &PlanCliOpts<'_>) -> Value {
     let audio = match media {
         MediaRef::Path(p) => json!({ "path": p }),
         MediaRef::Url(u) => json!({ "url": u }),
     };
     json!({
         "audio": audio,
-        "engine": asr.unwrap_or("gigaam"),
-        "model": model,
-        "device": device,
-        "docs": docs,
-        "output_dir": output_dir,
-        "working_dir": working_dir,
-        "overwrite": overwrite,
-        "no_ai": no_ai,
-        "no_raw": ignore_raw,
+        "engine": opts.asr.unwrap_or("gigaam"),
+        "model": opts.model,
+        "device": opts.device,
+        "docs": opts.docs,
+        "output_dir": opts.output_dir,
+        "working_dir": opts.working_dir,
+        "overwrite": opts.overwrite,
+        "no_ai": opts.no_ai,
+        "no_raw": opts.ignore_raw,
     })
 }
 
 /// Build MeetingPlanRequest from CLI args + classified inputs.
 pub fn build_meeting_request(
     inputs: Vec<Value>,
-    asr: Option<&str>,
-    model: Option<&str>,
-    device: Option<&str>,
-    docs: Option<&PathBuf>,
-    output_dir: Option<&PathBuf>,
-    working_dir: Option<&PathBuf>,
-    overwrite: bool,
-    no_ai: bool,
-    ignore_raw: bool,
+    opts: &PlanCliOpts<'_>,
     extra_participants: Option<&AdditionalParticipants>,
     alignment_mode: Option<&str>,
 ) -> Value {
     let mut req = json!({
         "inputs": inputs,
-        "engine": asr.unwrap_or("gigaam"),
-        "model": model,
-        "device": device,
-        "docs": docs,
-        "output_dir": output_dir,
-        "working_dir": working_dir,
-        "overwrite": overwrite,
+        "engine": opts.asr.unwrap_or("gigaam"),
+        "model": opts.model,
+        "device": opts.device,
+        "docs": opts.docs,
+        "output_dir": opts.output_dir,
+        "working_dir": opts.working_dir,
+        "overwrite": opts.overwrite,
     });
-    if no_ai || ignore_raw {
+    if opts.no_ai || opts.ignore_raw {
         let mut options = serde_json::Map::new();
-        if no_ai {
+        if opts.no_ai {
             options.insert("ai_clean_enabled".into(), json!(false));
         }
-        if ignore_raw {
+        if opts.ignore_raw {
             options.insert("raw_copy_enabled".into(), json!(false));
         }
         req["options"] = Value::Object(options);
     }
     if let Some(extra) = extra_participants {
-        req["meeting"] = json!({ "participants": participants_json(inputs_participant_count(&req), extra) });
+        req["meeting"] =
+            json!({ "participants": participants_json(inputs_participant_count(&req), extra) });
     }
     if let Some(mode) = alignment_mode {
         if req.get("meeting").is_none() {
@@ -183,6 +186,7 @@ fn job_status_params(job_id: &str) -> Value {
 }
 
 /// Poll job status until terminal (I6).
+///
 /// Returns the full terminal `job.status` response (a `JobRecord` — has `status` and,
 /// when failed, an `error` field with the reason) so callers can report *why* a job failed
 /// instead of just that it did.
@@ -204,10 +208,7 @@ pub fn poll_job(
     loop {
         if let Some(max) = max_attempts {
             if attempt >= max {
-                return Err(format!(
-                    "job {} polling timeout after {} attempts",
-                    job_id, max
-                ));
+                return Err(format!("job {job_id} polling timeout after {max} attempts"));
             }
         }
 
@@ -216,9 +217,9 @@ pub fn poll_job(
         if let Some(p) = progress {
             let processed = response
                 .get("processed")
-                .and_then(|v| v.as_u64())
+                .and_then(serde_json::Value::as_u64)
                 .unwrap_or(0);
-            let total = response.get("total").and_then(|v| v.as_u64());
+            let total = response.get("total").and_then(serde_json::Value::as_u64);
             let eta = eta_tracker.observe(processed, total);
             crate::progress::emit_status(
                 p,
@@ -269,11 +270,11 @@ fn format_created_at(raw: &str) -> String {
     let total_secs = epoch_secs.floor() as i64;
     let days = total_secs.div_euclid(86400);
     let secs_of_day = total_secs.rem_euclid(86400);
-    let (y, m, d) = civil_from_days(days);
-    let h = secs_of_day / 3600;
-    let mi = (secs_of_day % 3600) / 60;
-    let s = secs_of_day % 60;
-    format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+    let (year, month, day) = civil_from_days(days);
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+    let second = secs_of_day % 60;
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
 }
 
 /// Days-since-epoch → (year, month, day). Howard Hinnant's `civil_from_days`
@@ -284,18 +285,20 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
+    let year = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = if m <= 2 { y + 1 } else { y };
-    (y, m, d)
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = if month <= 2 { year + 1 } else { year };
+    (year, month, day)
 }
 
-/// Build `vd_cli::render_table` rows (ID, STATUS, NAME, CREATED, PROGRESS) from a `job.list`
-/// response. Newest-first (by `created_at`); a job missing that field sorts last rather than
-/// panicking. Pure/testable — the CLI layer owns printing.
+/// Build `vd_cli::render_table` rows from a `job.list` response.
+///
+/// Columns: ID, STATUS, NAME, CREATED, PROGRESS. Newest-first by `created_at`.
+/// A job missing that field sorts last rather than panicking. Pure/testable —
+/// the CLI layer owns printing.
 pub fn job_table_rows(jobs: &Value) -> Vec<Vec<String>> {
     let Some(arr) = jobs.as_array() else {
         return Vec::new();
@@ -312,10 +315,7 @@ pub fn job_table_rows(jobs: &Value) -> Vec<Vec<String>> {
         .into_iter()
         .map(|record| {
             let id = record.get("id").and_then(|v| v.as_str()).unwrap_or("?");
-            let status = record
-                .get("status")
-                .and_then(|v| v.as_str())
-                .unwrap_or("?");
+            let status = record.get("status").and_then(|v| v.as_str()).unwrap_or("?");
             let name = record
                 .pointer("/job/name")
                 .and_then(|v| v.as_str())
@@ -335,7 +335,7 @@ pub fn job_table_rows(jobs: &Value) -> Vec<Vec<String>> {
                 id.to_string(),
                 status.to_string(),
                 name.to_string(),
-                created.to_string(),
+                created,
                 progress,
             ]
         })
@@ -349,7 +349,7 @@ pub fn parse_duration_secs(s: &str) -> Result<u64, String> {
     if s.is_empty() {
         return Err("empty duration".into());
     }
-    let (num_part, multiplier) = match s.chars().last().unwrap() {
+    let (num_part, multiplier) = match s.chars().next_back().unwrap_or('\0') {
         'd' => (&s[..s.len() - 1], 86_400),
         'h' => (&s[..s.len() - 1], 3_600),
         'm' => (&s[..s.len() - 1], 60),
@@ -391,14 +391,8 @@ pub fn prune_jobs(
 
 /// Multi-line status block for cancel confirmation.
 pub fn cancel_status_lines(record: &Value) -> Vec<String> {
-    let id = record
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("?");
-    let status = record
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("?");
+    let id = record.get("id").and_then(|v| v.as_str()).unwrap_or("?");
+    let status = record.get("status").and_then(|v| v.as_str()).unwrap_or("?");
     let name = record
         .pointer("/job/name")
         .and_then(|v| v.as_str())
@@ -433,8 +427,10 @@ pub fn cancel_summary(record: &Value) -> String {
 }
 
 fn progress_counters(record: &Value) -> Option<String> {
-    let processed = record.get("processed").and_then(|v| v.as_u64())?;
-    let total = record.get("total").and_then(|v| v.as_u64())?;
+    let processed = record
+        .get("processed")
+        .and_then(serde_json::Value::as_u64)?;
+    let total = record.get("total").and_then(serde_json::Value::as_u64)?;
     let unit = record
         .get("unit")
         .and_then(|v| v.as_str())
@@ -655,20 +651,13 @@ mod tests {
         assert_eq!(job_table_rows(&json!({})), Vec::<Vec<String>>::new());
     }
 
+    fn default_opts() -> PlanCliOpts<'static> {
+        PlanCliOpts::default()
+    }
+
     #[test]
     fn build_audio_request_minimal() {
-        let req = build_audio_request(
-            &MediaRef::Path(PathBuf::from("test.wav")),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            false,
-            false,
-            false,
-        );
+        let req = build_audio_request(&MediaRef::Path(PathBuf::from("test.wav")), &default_opts());
         assert_eq!(req["engine"], "gigaam");
         assert_eq!(req["audio"]["path"], "test.wav");
         assert_eq!(req["overwrite"], false);
@@ -678,15 +667,7 @@ mod tests {
     fn build_audio_request_with_url() {
         let req = build_audio_request(
             &MediaRef::Url("https://example.com/audio.mp3".to_string()),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            false,
-            false,
-            false,
+            &default_opts(),
         );
         assert_eq!(req["audio"]["url"], "https://example.com/audio.mp3");
         assert!(req["audio"].get("path").is_none());
@@ -694,17 +675,19 @@ mod tests {
 
     #[test]
     fn build_audio_request_with_options() {
+        let docs = PathBuf::from("./docs");
+        let out = PathBuf::from("./out");
         let req = build_audio_request(
             &MediaRef::Path(PathBuf::from("test.wav")),
-            Some("gigaam"),
-            Some("v3"),
-            Some("metal"),
-            Some(&PathBuf::from("./docs")),
-            Some(&PathBuf::from("./out")),
-            None,
-            true,
-            false,
-            false,
+            &PlanCliOpts {
+                asr: Some("gigaam"),
+                model: Some("v3"),
+                device: Some("metal"),
+                docs: Some(&docs),
+                output_dir: Some(&out),
+                overwrite: true,
+                ..PlanCliOpts::default()
+            },
         );
         assert_eq!(req["model"], "v3");
         assert_eq!(req["device"], "metal");
@@ -719,15 +702,10 @@ mod tests {
         ];
         let req = super::build_meeting_request(
             inputs,
-            Some("gigaam"),
-            None,
-            None,
-            None,
-            None,
-            None,
-            false,
-            false,
-            false,
+            &PlanCliOpts {
+                asr: Some("gigaam"),
+                ..PlanCliOpts::default()
+            },
             None,
             None,
         );
@@ -739,9 +717,7 @@ mod tests {
     #[test]
     fn build_meeting_request_with_alignment_mode() {
         let inputs = vec![json!({"role": "room", "path": "mix.wav"})];
-        let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, false, false, None, Some("end"),
-        );
+        let req = super::build_meeting_request(inputs, &default_opts(), None, Some("end"));
         assert_eq!(req["meeting"]["alignment"]["mode"], "end");
     }
 
@@ -756,20 +732,8 @@ mod tests {
             },
             named: Vec::new(),
         };
-        let req = super::build_meeting_request(
-            inputs,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            false,
-            false,
-            false,
-            Some(&extra),
-            Some("start"),
-        );
+        let req =
+            super::build_meeting_request(inputs, &default_opts(), Some(&extra), Some("start"));
         assert_eq!(req["meeting"]["alignment"]["mode"], "start");
         assert_eq!(req["meeting"]["participants"]["expected"]["min"], 2);
     }
@@ -788,9 +752,7 @@ mod tests {
             },
             named: Vec::new(),
         };
-        let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, false, false, Some(&extra), None,
-        );
+        let req = super::build_meeting_request(inputs, &default_opts(), Some(&extra), None);
         // 2 recorded + hint(5-7) = 7-9.
         assert_eq!(req["meeting"]["participants"]["expected"]["min"], 7);
         assert_eq!(req["meeting"]["participants"]["expected"]["max"], 9);
@@ -819,9 +781,7 @@ mod tests {
                 },
             ],
         };
-        let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, false, false, Some(&extra), None,
-        );
+        let req = super::build_meeting_request(inputs, &default_opts(), Some(&extra), None);
         let known = req["meeting"]["participants"]["known"].as_array().unwrap();
         assert_eq!(known.len(), 2);
         assert_eq!(known[0]["name"], "Ivan");
@@ -844,9 +804,7 @@ mod tests {
                 is_child: false,
             }],
         };
-        let req = super::build_meeting_request(
-            inputs, None, None, None, None, None, None, false, false, false, Some(&extra), None,
-        );
+        let req = super::build_meeting_request(inputs, &default_opts(), Some(&extra), None);
         let known = req["meeting"]["participants"]["known"].as_array().unwrap();
         assert!(known[0].get("constraints").is_none());
     }

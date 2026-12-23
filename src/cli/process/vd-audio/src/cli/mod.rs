@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
 #[command(name = "vd-audio")]
-#[command(about = "Unified local entrypoint: classify inputs, decide single/meeting/batch, submit to vd-srv")]
+#[command(
+    about = "Unified local entrypoint: classify inputs, decide single/meeting/batch, submit to vd-srv"
+)]
 #[command(version)]
 pub struct Cli {
     #[command(subcommand)]
@@ -99,7 +101,7 @@ pub struct Cli {
     pub tcp: Option<String>,
 }
 
-#[derive(Parser, Debug, PartialEq)]
+#[derive(Parser, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Cancel a Runtime job (`job.cancel`)
     Cancel {
@@ -121,7 +123,7 @@ pub enum Command {
     },
 }
 
-#[derive(Parser, Debug, PartialEq)]
+#[derive(Parser, Debug, PartialEq, Eq)]
 pub enum JobsAction {
     /// Delete stale/completed jobs from the queue (`job.prune`)
     Prune {
@@ -137,7 +139,7 @@ pub enum JobsAction {
     },
 }
 
-#[derive(Parser, Debug, PartialEq)]
+#[derive(Parser, Debug, PartialEq, Eq)]
 pub enum ConfigAction {
     List,
     Get { key: String },
@@ -198,8 +200,7 @@ mod tests {
 
     #[test]
     fn parse_config_subcommand() {
-        let cli =
-            Cli::try_parse_from(["vd-audio", "config", "list"]).unwrap();
+        let cli = Cli::try_parse_from(["vd-audio", "config", "list"]).unwrap();
         assert!(matches!(cli.command, Some(Command::Config { .. })));
     }
 
@@ -217,8 +218,7 @@ mod tests {
 
     #[test]
     fn parse_cancel_with_id() {
-        let cli =
-            Cli::try_parse_from(["vd-audio", "cancel", "job-abc"]).unwrap();
+        let cli = Cli::try_parse_from(["vd-audio", "cancel", "job-abc"]).unwrap();
         assert_eq!(
             cli.command,
             Some(Command::Cancel {

@@ -13,7 +13,7 @@ use crate::paths;
 #[serde(rename_all = "snake_case")]
 pub enum Device {
     Cpu,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "cuda", not(any(target_os = "macos", target_os = "android"))))]
     Cuda,
     #[cfg(all(target_os = "macos", feature = "metal"))]
     Metal,
@@ -22,15 +22,17 @@ pub enum Device {
 
 impl Device {
     /// Devices shown in help and accepted by `--device` / `config set device`.
-    pub fn allowed() -> &'static [&'static str] {
-        &[
-            "cpu",
-            #[cfg(not(target_os = "macos"))]
-            "cuda",
-            #[cfg(all(target_os = "macos", feature = "metal"))]
-            "metal",
-            "auto",
-        ]
+    pub fn allowed() -> Vec<&'static str> {
+        let mut out = vec!["cpu"];
+        if crate::platform::cuda_supported() {
+            out.push("cuda");
+        }
+        #[cfg(all(target_os = "macos", feature = "metal"))]
+        {
+            out.push("metal");
+        }
+        out.push("auto");
+        out
     }
 
     pub fn help_text() -> String {
@@ -47,7 +49,7 @@ impl Device {
         match s {
             "cpu" => Some(Self::Cpu),
             "auto" => Some(Self::Auto),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "cuda", not(any(target_os = "macos", target_os = "android"))))]
             "cuda" => Some(Self::Cuda),
             #[cfg(all(target_os = "macos", feature = "metal"))]
             "metal" => Some(Self::Metal),
@@ -58,7 +60,7 @@ impl Device {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Cpu => "cpu",
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "cuda", not(any(target_os = "macos", target_os = "android"))))]
             Self::Cuda => "cuda",
             #[cfg(all(target_os = "macos", feature = "metal"))]
             Self::Metal => "metal",
@@ -158,10 +160,7 @@ pub struct RunOverrides {
     pub word_timestamps: bool,
 }
 
-pub fn resolve_run(
-    file: &FileConfig,
-    ov: RunOverrides,
-) -> Result<ResolvedRun, OutputPathError> {
+pub fn resolve_run(file: &FileConfig, ov: RunOverrides) -> Result<ResolvedRun, OutputPathError> {
     let d = defaults();
     let model_raw = ov
         .model
@@ -173,8 +172,11 @@ pub fn resolve_run(
         resolve_model_name(&model_raw).to_string()
     };
 
-    let device = ov.device.or(file.device).unwrap_or(d.device);
-    let flash = if crate::platform::FLASH_SUPPORTED {
+    let mut device = ov.device.or(file.device).unwrap_or(d.device);
+    if device == Device::Auto && cpu_only_host() {
+        device = Device::Cpu;
+    }
+    let flash = if crate::platform::flash_supported() {
         ov.flash || file.flash.unwrap_or(d.flash)
     } else {
         false
@@ -221,6 +223,19 @@ pub fn resolve_run(
             word_timestamps,
         },
     })
+}
+
+fn cpu_only_host() -> bool {
+    cfg!(target_os = "android") || crate::platform::is_termux()
+}
+
+/// Resolve `auto` to CPU on Termux/Android; otherwise return the requested device.
+pub fn resolve_device(requested: Device) -> Device {
+    if requested == Device::Auto && cpu_only_host() {
+        Device::Cpu
+    } else {
+        requested
+    }
 }
 
 fn looks_like_path(s: &str) -> bool {

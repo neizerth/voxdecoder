@@ -4,7 +4,7 @@
 # Platform features (ADR 0002):
 #   macOS  → vd-gigaam/metal (unless --cpu)
 #   Linux / Docker / --cpu → no Metal
-#   CUDA features → future (--cuda when wired)
+#   CUDA → --cuda on Linux (vd-gigaam/cuda)
 #
 # Disk hygiene (target/ grows fast with debug+release deps):
 #   Before: drop stale junk (default: untouched ≥7 days). Prefer
@@ -19,6 +19,7 @@
 #   ./scripts/build.sh              # --release + host defaults + hygiene
 #   ./scripts/build.sh --debug
 #   ./scripts/build.sh --cpu        # force CPU (Docker / CI Linux)
+#   ./scripts/build.sh --cuda       # Linux CUDA (vd-gigaam/cuda)
 #   ./scripts/build.sh --no-sweep   # skip target hygiene
 #   ./scripts/build.sh --keep-debug # release build, keep target/debug
 #   ./scripts/build.sh -- <extra cargo args>
@@ -30,6 +31,7 @@ cd "$root"
 profile=(--release)
 is_release=1
 force_cpu=0
+force_cuda=0
 do_sweep=1
 keep_debug=0
 features=()
@@ -81,8 +83,8 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --cuda)
-      echo "build.sh: --cuda not wired yet (ADR 0002 future)" >&2
-      exit 2
+      force_cuda=1
+      shift
       ;;
     --)
       shift
@@ -162,7 +164,22 @@ if [[ "$do_sweep" -eq 1 ]]; then
 fi
 
 os="$(uname -s 2>/dev/null || echo unknown)"
-if [[ "$force_cpu" -eq 0 && "$os" == "Darwin" ]]; then
+if [[ "$force_cuda" -eq 1 ]]; then
+  if [[ "$os" != "Linux" ]]; then
+    echo "build.sh: --cuda is Linux-only" >&2
+    exit 2
+  fi
+  if [[ "$force_cpu" -eq 1 ]]; then
+    echo "build.sh: --cuda and --cpu cannot be combined" >&2
+    exit 2
+  fi
+  features=(--features vd-gigaam/cuda)
+  if [[ -z "${CUDA_COMPUTE_CAP:-}" ]] && ! (command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1); then
+    export CUDA_COMPUTE_CAP=80
+    echo "build.sh: no NVIDIA GPU detected → CUDA_COMPUTE_CAP=${CUDA_COMPUTE_CAP}" >&2
+  fi
+  echo "build.sh: Linux → enabling vd-gigaam/cuda" >&2
+elif [[ "$force_cpu" -eq 0 && "$os" == "Darwin" ]]; then
   features=(--features vd-gigaam/metal)
   echo "build.sh: macOS → enabling vd-gigaam/metal" >&2
 else

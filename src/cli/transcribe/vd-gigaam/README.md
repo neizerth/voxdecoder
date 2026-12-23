@@ -68,7 +68,7 @@ CLI flags map to the same ideas as the reference Python API (`load_model` / `tra
 | CLI | Meaning | Default |
 |-----|---------|---------|
 | `-m` | Catalog name or local `.ckpt`/`.pt` (converted / loaded into Candle) | `v3_e2e_ctc` |
-| `--device` | `cpu` / `cuda` / `auto` (Metal where available) | `auto` |
+| `--device` | `cpu` / `cuda` / `auto` (Metal where available; CUDA only on the Linux CUDA archive; CPU binary rejects `cuda`; Termux: `cpu` / `auto`) | `auto` |
 | `--no-fp16-encoder` | Disable FP16 encoder | FP16 on |
 | `--flash` | Enable FlashAttention when supported | off |
 | `--download-root` | Checkpoint directory | GigaAM cache (`~/.cache/gigaam` on Unix) |
@@ -84,7 +84,7 @@ When porting GigaAM to Rust / Candle (validate against a Python reference):
 
 1. **RoPE order** — rotate embeddings **then** project Q/K. Standard “project then RoPE” diverges silently; catch with layer-by-layer golden tensors.
 2. **CTC collapse** — blank + repeat removal before detokenize; wrong blank id → empty/garbled text.
-3. **Checkpoint layout** — catalog downloads into `download_root` as `{name}.ckpt`; convert once to SafeTensors (or load with an explicit mapping). Local finetunes may be `.pt` with a different stem — resolve name vs path the way [cli.md](cli.md) describes.
+3. **Checkpoint layout** — user `install` fetches a published converted bundle into `download_root/{name}/` (`model.safetensors` + `model.json`). Maintainer convert of a catalog `.ckpt` remains a fallback. Local finetunes may be `.pt` with a different stem — resolve name vs path the way [cli.md](cli.md) describes.
 4. **STFT padding** — GigaAM expects no center pad; Whisper-style reflect center pad will skew edges.
 5. **Don’t mix mel filters from weights of another family** (Parakeet stores filters in the checkpoint; GigaAM does not — don’t copy that path).
 

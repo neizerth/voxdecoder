@@ -1,7 +1,7 @@
 //! Commands for `vd-pipeline`.
-
 mod config_cmd;
 mod run;
+mod run_job;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -34,7 +34,7 @@ struct Root {
 #[derive(Debug, Subcommand)]
 enum RootCommand {
     /// Build or load a Job, then execute
-    Run(RunCli),
+    Run(Box<RunCli>),
     /// Show or change default settings
     Config(ConfigArgs),
 }
@@ -181,7 +181,7 @@ where
         CliError::usage("")
     })?;
     match root.command {
-        RootCommand::Run(cli) => Ok(Command::Run(validate_run(cli)?)),
+        RootCommand::Run(cli) => Ok(Command::Run(validate_run(*cli)?)),
         RootCommand::Config(c) => Ok(Command::Config(c)),
     }
 }

@@ -9,6 +9,10 @@ use crate::job::{is_video_path, ArgValue, Capability};
 
 use super::{Binder, ExecError, InvokeRequest, InvokeResult};
 
+#[path = "meeting_write.rs"]
+mod meeting_write;
+use meeting_write::{write_meeting_merge_outputs, MeetingMergeWrite};
+
 #[derive(Debug, Default)]
 pub struct SubprocessBinder;
 
@@ -374,10 +378,7 @@ fn arg_value_to_yaml(v: &ArgValue) -> Result<serde_yaml::Value, ExecError> {
     })
 }
 
-fn run_postprocess(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
-    let bin = find_bin("vd-postprocess")?;
-    let mut args = vec!["run".into(), "-q".into()];
-
+fn push_postprocess_inputs(args: &mut Vec<String>, req: &InvokeRequest) {
     // Named inputs from options.inputs map; fallback: primary req.input as `input`.
     let mut have_named = false;
     if let Some(map) = req.options.get("inputs").and_then(ArgValue::as_map) {
@@ -393,7 +394,9 @@ fn run_postprocess(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
         args.push("--input".into());
         args.push(format!("input={}", req.input.display()));
     }
+}
 
+fn push_postprocess_recipes(args: &mut Vec<String>, req: &InvokeRequest) -> Result<(), ExecError> {
     match req.options.get("recipes") {
         Some(ArgValue::Strings(rs)) => {
             for r in rs {
@@ -419,7 +422,10 @@ fn run_postprocess(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
             ));
         }
     }
+    Ok(())
+}
 
+fn push_postprocess_runner(args: &mut Vec<String>, req: &InvokeRequest) {
     if let Some(map) = req
         .options
         .get("runner")
@@ -446,7 +452,9 @@ fn run_postprocess(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
         args.push("--runner".into());
         args.push("stub".into());
     }
+}
 
+fn push_postprocess_vars_and_dir(args: &mut Vec<String>, req: &InvokeRequest) {
     if let Some(map) = req.options.get("variables").and_then(ArgValue::as_map) {
         for (k, v) in map {
             if let Some(val) = v.as_string() {
@@ -465,6 +473,15 @@ fn run_postprocess(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
             args.push(parent.display().to_string());
         }
     }
+}
+
+fn run_postprocess(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
+    let bin = find_bin("vd-postprocess")?;
+    let mut args = vec!["run".into(), "-q".into()];
+    push_postprocess_inputs(&mut args, req);
+    push_postprocess_recipes(&mut args, req)?;
+    push_postprocess_runner(&mut args, req);
+    push_postprocess_vars_and_dir(&mut args, req);
 
     let primary = req.output.clone().unwrap_or_else(|| {
         req.output_dir
@@ -490,7 +507,7 @@ fn run_postprocess(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
     })
 }
 
-fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
+fn meeting_merge_output_path(req: &InvokeRequest) -> PathBuf {
     let stem = req
         .options
         .get("artifact_stem")
@@ -504,55 +521,22 @@ fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
             .map_or_else(|| req.working_dir.join(&json_name), |d| d.join(&json_name))
     });
     // If planner passed a bare filename as output, resolve under working/output dir.
-    let out = if out.is_relative() && out.components().count() == 1 {
+    if out.is_relative() && out.components().count() == 1 {
         req.output_dir
             .as_ref()
             .unwrap_or(&req.working_dir)
             .join(out.file_name().unwrap_or_default())
     } else {
         out
-    };
-    if let Some(reused) = reuse_existing(req, &out) {
-        let md_path = meeting_md_path(&out);
-        if md_path.is_file() {
-            let mut r = reused;
-            r.outputs.insert("markdown".into(), md_path);
-            return Ok(r);
-        }
-        // JSON present but markdown missing — regenerate both below.
     }
-    if let Some(parent) = out.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| ExecError::Step(format!("meeting-merge mkdir: {e}")))?;
-    }
+}
 
-    let alignment = req
-        .options
-        .get("alignment")
-        .cloned()
-        .unwrap_or(ArgValue::Map(BTreeMap::new()));
-    let reference = alignment
-        .as_map()
-        .and_then(|m| m.get("reference"))
-        .and_then(ArgValue::as_string)
-        .unwrap_or_else(|| "auto".into());
-
-    let mix_path = req
-        .options
-        .get("mix")
-        .and_then(ArgValue::as_string)
-        .map(PathBuf::from);
-    let timeline_path = req
-        .options
-        .get("timeline")
-        .and_then(ArgValue::as_string)
-        .map(PathBuf::from);
-
+fn collect_meeting_text_paths(req: &InvokeRequest) -> Vec<(String, PathBuf)> {
     let mut text_paths: Vec<(String, PathBuf)> = Vec::new();
     if let Some(map) = req.options.get("text_paths").and_then(ArgValue::as_map) {
         for (id, v) in map {
             if let Some(p) = v.as_string() {
-                text_paths.push((speaker_from_text_id(&id), PathBuf::from(p)));
+                text_paths.push((speaker_from_text_id(id), PathBuf::from(p)));
             }
         }
     }
@@ -560,43 +544,41 @@ fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
         // Fallback: primary input is a transcript.
         text_paths.push(("speaker".into(), req.input.clone()));
     }
+    text_paths
+}
 
-    // id → display name from meeting.participants.known (avoid listing both id and name).
-    let id_to_name = known_speaker_names(&req.options);
-    let labels = speaker_labels_map(&req.options);
-    let display = |id: &str| -> String {
-        let known = id_to_name.get(id);
-        let label = labels.get(id);
-        match (known, label) {
-            // Prefer Cyrillic (etc.) label over a Latinized known[].name / slug.
-            (Some(k), Some(l))
-                if !has_non_ascii_letter(k) && has_non_ascii_letter(l) =>
-            {
-                l.clone()
-            }
-            (Some(k), _) => k.clone(),
-            (None, Some(l)) => l.clone(),
-            (None, None) => id.to_string(),
-        }
-    };
+fn meeting_display_name(
+    id: &str,
+    id_to_name: &BTreeMap<String, String>,
+    labels: &BTreeMap<String, String>,
+) -> String {
+    let known = id_to_name.get(id);
+    let label = labels.get(id);
+    match (known, label) {
+        // Prefer Cyrillic (etc.) label over a Latinized known[].name / slug.
+        (Some(k), Some(l)) if !has_non_ascii_letter(k) && has_non_ascii_letter(l) => l.clone(),
+        (Some(k), _) => k.clone(),
+        (None, Some(l)) => l.clone(),
+        (None, None) => id.to_string(),
+    }
+}
 
-    let mix_duration = mix_path.as_ref().and_then(|p| probe_duration_sec(p));
-    let timeline = timeline_path
-        .as_ref()
-        .and_then(|p| load_speaker_timeline(p).ok());
-
-    let mix_text_ids: std::collections::HashSet<String> = req
-        .options
-        .get("mix_text_ids")
-        .and_then(ArgValue::as_strings)
-        .map(|v| v.iter().cloned().collect())
-        .unwrap_or_default();
-
+fn load_meeting_turns(
+    text_paths: &[(String, PathBuf)],
+    mix_text_ids: &std::collections::HashSet<String>,
+    mix_duration: Option<f64>,
+    id_to_name: &BTreeMap<String, String>,
+    labels: &BTreeMap<String, String>,
+) -> (
+    Vec<crate::meeting_artifact::MeetingTurn>,
+    Vec<crate::meeting_artifact::MeetingTurn>,
+    Vec<String>,
+) {
     let mut participant_turns = Vec::new();
     let mut mix_turns = Vec::new();
     let mut participant_ids: Vec<String> = Vec::new();
     let mut cursor = 0.0_f64;
-    for (speaker_id, path) in &text_paths {
+    for (speaker_id, path) in text_paths {
         // Reconstruct artifact id used in mix_text_ids (branch_id + ".text").
         let text_id = format!("{speaker_id}.text");
         let is_mix = mix_text_ids.contains(&text_id)
@@ -606,7 +588,7 @@ fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
         let speaker = if is_mix {
             speaker_id.clone()
         } else {
-            display(speaker_id)
+            meeting_display_name(speaker_id, id_to_name, labels)
         };
         // Never put mix branch ids into the participant roster.
         if !is_mix && !is_mix_branch_label(&speaker) {
@@ -656,104 +638,148 @@ fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
             participant_turns.extend(loaded);
         }
     }
+    (participant_turns, mix_turns, participant_ids)
+}
 
+fn meeting_participant_roster(
+    participant_ids: &[String],
+    turns: &[crate::meeting_artifact::MeetingTurn],
+) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut ordered = Vec::new();
+    for name in participant_ids {
+        if is_mix_branch_label(name) {
+            continue;
+        }
+        if seen.insert(name.clone()) {
+            ordered.push(name.clone());
+        }
+    }
+    // Include residual-attributed names that weren't on a text track.
+    for t in turns {
+        if is_mix_branch_label(&t.speaker) {
+            continue;
+        }
+        if seen.insert(t.speaker.clone()) {
+            ordered.push(t.speaker.clone());
+        }
+    }
+    ordered
+}
+
+fn run_meeting_merge(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
+    let out = meeting_merge_output_path(req);
+    if let Some(reused) = reuse_existing(req, &out) {
+        let md_path = meeting_md_path(&out);
+        if md_path.is_file() {
+            let mut r = reused;
+            r.outputs.insert("markdown".into(), md_path);
+            return Ok(r);
+        }
+        // JSON present but markdown missing — regenerate both below.
+    }
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| ExecError::Step(format!("meeting-merge mkdir: {e}")))?;
+    }
+
+    let alignment = req
+        .options
+        .get("alignment")
+        .cloned()
+        .unwrap_or(ArgValue::Map(BTreeMap::new()));
+    let reference = alignment
+        .as_map()
+        .and_then(|m| m.get("reference"))
+        .and_then(ArgValue::as_string)
+        .unwrap_or_else(|| "auto".into());
+
+    let mix_path = req
+        .options
+        .get("mix")
+        .and_then(ArgValue::as_string)
+        .map(PathBuf::from);
+    let timeline_path = req
+        .options
+        .get("timeline")
+        .and_then(ArgValue::as_string)
+        .map(PathBuf::from);
+
+    let text_paths = collect_meeting_text_paths(req);
+
+    // id → display name from meeting.participants.known (avoid listing both id and name).
+    let id_to_name = known_speaker_names(&req.options);
+    let labels = speaker_labels_map(&req.options);
+
+    let mix_duration = mix_path.as_ref().and_then(|p| probe_duration_sec(p));
+    let timeline = timeline_path
+        .as_ref()
+        .and_then(|p| load_speaker_timeline(p).ok());
+
+    let mix_text_ids: std::collections::HashSet<String> = req
+        .options
+        .get("mix_text_ids")
+        .and_then(ArgValue::as_strings)
+        .map(|v| v.iter().cloned().collect())
+        .unwrap_or_default();
+
+    let (participant_turns, mix_turns, participant_ids) = load_meeting_turns(
+        &text_paths,
+        &mix_text_ids,
+        mix_duration,
+        &id_to_name,
+        &labels,
+    );
+
+    let turns = assemble_meeting_turns(
+        participant_turns,
+        &mix_turns,
+        timeline.as_ref(),
+        &participant_ids,
+    );
+    let participants = meeting_participant_roster(&participant_ids, &turns);
+    write_meeting_merge_outputs(MeetingMergeWrite {
+        out: &out,
+        turns,
+        participants,
+        timeline,
+        alignment: &alignment,
+        reference: &reference,
+        mix_path: mix_path.as_ref(),
+        mix_duration,
+    })
+}
+
+fn assemble_meeting_turns(
+    mut participant_turns: Vec<crate::meeting_artifact::MeetingTurn>,
+    mix_turns: &[crate::meeting_artifact::MeetingTurn],
+    timeline: Option<&crate::meeting_artifact::SpeakerTimeline>,
+    participant_ids: &[String],
+) -> Vec<crate::meeting_artifact::MeetingTurn> {
     // Mix dialogue order → split glued ASR windows into reply-sized turns.
     if !mix_turns.is_empty() {
-        participant_turns =
-            crate::meeting_split::split_turns_by_mix(&participant_turns, &mix_turns);
+        participant_turns = crate::meeting_split::split_turns_by_mix(&participant_turns, mix_turns);
     }
 
     // ADR 0016: keep participant turns; mix residual = mix − covered-by-participant.
-    let mut mix_residual = subtract_mix_covered_by_participants(&mix_turns, &participant_turns);
+    let mut mix_residual = subtract_mix_covered_by_participants(mix_turns, &participant_turns);
     attribute_mix_residual(
         &mut mix_residual,
-        timeline.as_ref(),
+        timeline,
         &participant_turns,
-        &participant_ids,
+        participant_ids,
     );
-    scrub_mix_branch_labels(&mut mix_residual, &participant_turns, &participant_ids);
+    scrub_mix_branch_labels(&mut mix_residual, &participant_turns, participant_ids);
     let mut turns = participant_turns;
     turns.extend(mix_residual);
     // Final pass: any leftover `room`/`merged` on *all* turns (including wrongly
     // classified participant tracks) → real participant name. Never ship mix ids.
-    finalize_meeting_speakers(&mut turns, timeline.as_ref(), &participant_ids);
+    finalize_meeting_speakers(&mut turns, timeline, participant_ids);
     turns.retain(|t| {
         !is_mix_branch_label(&t.speaker) && t.speaker != "Unknown" && has_spoken_content(&t.text)
     });
-    sort_turns_chronologically(&mut turns, &mix_turns);
-
-    // Roster = participant display names only (never the mix/room branch id).
-    let participants: Vec<String> = {
-        let mut seen = BTreeMap::new();
-        let mut ordered = Vec::new();
-        for name in &participant_ids {
-            if is_mix_branch_label(name) {
-                continue;
-            }
-            if seen.insert(name.clone(), ()).is_none() {
-                ordered.push(name.clone());
-            }
-        }
-        // Include residual-attributed names that weren't on a text track.
-        for t in &turns {
-            if is_mix_branch_label(&t.speaker) {
-                continue;
-            }
-            if seen.insert(t.speaker.clone(), ()).is_none() {
-                ordered.push(t.speaker.clone());
-            }
-        }
-        ordered
-    };
-
-    let effective_reference =
-        if timeline.is_some() && (reference == "timeline" || reference == "auto") {
-            "timeline"
-        } else if mix_path.is_some() && (reference == "mix" || reference == "auto") {
-            "mix"
-        } else {
-            "none"
-        };
-
-    let artifact = crate::meeting_artifact::MeetingArtifact {
-        version: 1,
-        title: None,
-        participants: participants.clone(),
-        turns,
-        timeline,
-    };
-
-    let body = serde_json::json!({
-        "version": artifact.version,
-        "artifact_type": "meeting",
-        "title": artifact.title,
-        "participants": artifact.participants,
-        "turns": artifact.turns,
-        "timeline": artifact.timeline,
-        "alignment": {
-            "mode": alignment.as_map().and_then(|m| m.get("mode")).and_then(ArgValue::as_string).unwrap_or_else(|| "longest".into()),
-            "reference": effective_reference,
-            "mix": mix_path.as_ref().map(|p| p.display().to_string()),
-            "mix_duration_sec": mix_duration,
-            "requested_reference": reference,
-        },
-    });
-    let text = serde_json::to_string_pretty(&body)
-        .map_err(|e| ExecError::Step(format!("meeting-merge json: {e}")))?;
-    std::fs::write(&out, text).map_err(|e| ExecError::Step(format!("meeting-merge write: {e}")))?;
-
-    let md_path = meeting_md_path(&out);
-    let md_body = format_meeting_markdown(&artifact.turns);
-    std::fs::write(&md_path, md_body)
-        .map_err(|e| ExecError::Step(format!("meeting-merge markdown: {e}")))?;
-
-    let mut outputs = BTreeMap::new();
-    outputs.insert("markdown".into(), md_path);
-
-    Ok(InvokeResult {
-        primary_output: out,
-        outputs,
-    })
+    sort_turns_chronologically(&mut turns, mix_turns);
+    turns
 }
 
 fn meeting_md_path(json_out: &Path) -> PathBuf {
@@ -810,7 +836,7 @@ fn has_non_ascii_letter(s: &str) -> bool {
 /// Speaker header (`**Name**`) only when the speaker changes; consecutive
 /// same-speaker turns are blank-line-separated paragraphs under one header.
 /// Use `**Name**` (not `[Name]`) so Markdown preview does not treat the label as a link.
-fn format_meeting_markdown(turns: &[crate::meeting_artifact::MeetingTurn]) -> String {
+pub(super) fn format_meeting_markdown(turns: &[crate::meeting_artifact::MeetingTurn]) -> String {
     let mut out = String::new();
     let mut last_speaker: Option<&str> = None;
     for turn in turns {
@@ -870,12 +896,12 @@ fn load_transcript_segments(transcript: &Path) -> Option<Vec<SegTurn>> {
         for s in segs {
             let start = s
                 .get("start")
-                .and_then(|x| x.as_f64())
-                .or_else(|| s.get("start_sec").and_then(|x| x.as_f64()))?;
+                .and_then(serde_json::Value::as_f64)
+                .or_else(|| s.get("start_sec").and_then(serde_json::Value::as_f64))?;
             let end = s
                 .get("end")
-                .and_then(|x| x.as_f64())
-                .or_else(|| s.get("end_sec").and_then(|x| x.as_f64()))?;
+                .and_then(serde_json::Value::as_f64)
+                .or_else(|| s.get("end_sec").and_then(serde_json::Value::as_f64))?;
             let text = s
                 .get("text")
                 .or_else(|| s.get("Caption"))
@@ -967,8 +993,8 @@ fn load_speaker_timeline(
 ) -> Result<crate::meeting_artifact::SpeakerTimeline, ExecError> {
     let raw = std::fs::read_to_string(path)
         .map_err(|e| ExecError::Step(format!("read timeline: {e}")))?;
-    let value: serde_json::Value = serde_json::from_str(&raw)
-        .map_err(|e| ExecError::Step(format!("parse timeline: {e}")))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| ExecError::Step(format!("parse timeline: {e}")))?;
     // CI stub (`provider: stub`) invents two fake 60s clusters — never use it
     // for residual attribution (it dumps the quiet participant onto all mix gaps).
     if value
@@ -988,7 +1014,7 @@ fn load_speaker_timeline(
                 let speaker = seg.get("speaker")?.as_str()?.to_string();
                 let start_sec = seg.get("start")?.as_f64()?;
                 let end_sec = seg.get("end")?.as_f64()?;
-                let confidence = seg.get("confidence").and_then(|v| v.as_f64());
+                let confidence = seg.get("confidence").and_then(serde_json::Value::as_f64);
                 Some(crate::meeting_artifact::SpeakerSegment {
                     speaker,
                     start_sec,
@@ -997,7 +1023,10 @@ fn load_speaker_timeline(
                 })
             })
             .collect();
-        let version = value.get("version").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+        let version = value
+            .get("version")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1) as u32;
         let overlaps = value
             .get("overlaps")
             .and_then(|v| v.as_array())
@@ -1069,7 +1098,7 @@ fn subtract_mix_covered_by_participants(
 /// at the source) protects every downstream consumer — `meeting.json`,
 /// `meeting.md`, `fix-overlap`, `fix-ai`'s chunker — from ever seeing it.
 fn has_spoken_content(text: &str) -> bool {
-    text.chars().any(|c| c.is_alphanumeric())
+    text.chars().any(char::is_alphanumeric)
 }
 
 fn is_mix_branch_label(label: &str) -> bool {
@@ -1156,7 +1185,7 @@ fn attribute_mix_residual(
 
     if let Some(failed) = failed_participant_track(participant_turns, participant_names) {
         for turn in residual.iter_mut() {
-            turn.speaker = failed.clone();
+            turn.speaker.clone_from(&failed);
         }
         return;
     }
@@ -1170,7 +1199,7 @@ fn attribute_mix_residual(
         if let Some(tl) = timeline.filter(|t| timeline_is_usable(t)) {
             if let Some(ds) = active_diarize_speaker(tl, turn.start_sec, turn.end_sec) {
                 if let Some(name) = diarize_map.get(&ds) {
-                    turn.speaker = name.clone();
+                    turn.speaker.clone_from(name);
                     return true;
                 }
             }
@@ -1251,7 +1280,7 @@ fn scrub_mix_branch_labels(
     let fallback = residual_fallback_name(participant_turns, participant_names);
     for turn in turns.iter_mut() {
         if is_mix_branch_label(&turn.speaker) {
-            turn.speaker = fallback.clone();
+            turn.speaker.clone_from(&fallback);
         }
     }
 }
@@ -1406,18 +1435,16 @@ fn sort_turns_chronologically(
     // sorted after it, reordering real speech). `f64::partial_cmp` on a
     // non-NaN fraction is already a genuine total order on its own — no
     // clustering/bucketing is needed to keep `sort_by` from panicking.
-    let anchors: Vec<Option<(usize, f64)>> = turns
-        .iter()
-        .map(|t| mix_anchor(t, mix_turns))
-        .collect();
+    let anchors: Vec<Option<(usize, f64)>> =
+        turns.iter().map(|t| mix_anchor(t, mix_turns)).collect();
     let mut idx: Vec<usize> = (0..turns.len()).collect();
     idx.sort_by(|&i, &j| {
         let a = &turns[i];
         let b = &turns[j];
         let primary = match (anchors[i], anchors[j]) {
-            (Some((wi, fi)), Some((wj, fj))) => {
-                wi.cmp(&wj).then_with(|| fi.partial_cmp(&fj).unwrap_or(std::cmp::Ordering::Equal))
-            }
+            (Some((wi, fi)), Some((wj, fj))) => wi
+                .cmp(&wj)
+                .then_with(|| fi.partial_cmp(&fj).unwrap_or(std::cmp::Ordering::Equal)),
             // Anchored turns sort before unanchored ones, consistently —
             // mixing anchor-fraction and raw-`start_sec` comparisons across
             // different pairs would not be transitive.
@@ -1499,10 +1526,7 @@ fn earliest_needle_in_hay(needle: &str, hay: &str) -> Option<usize> {
         for len in (min_len..=upper).rev() {
             let sub: String = nchars[start..start + len].iter().collect();
             if let Some(idx) = find_char_substr(&hchars, &sub) {
-                best_idx = Some(match best_idx {
-                    Some(prev) => prev.min(idx),
-                    None => idx,
-                });
+                best_idx = Some(best_idx.map_or(idx, |prev| prev.min(idx)));
                 // Found a hit for this onset — move to next onset char.
                 break;
             }
@@ -1771,7 +1795,7 @@ fn docs_have_sources(root: &Path) -> bool {
         matches!(
             p.extension()
                 .and_then(|e| e.to_str())
-                .map(|e| e.to_ascii_lowercase())
+                .map(str::to_ascii_lowercase)
                 .as_deref(),
             Some(
                 "md" | "markdown"
@@ -2006,8 +2030,13 @@ fn run_snapshot_output(req: &InvokeRequest) -> Result<InvokeResult, ExecError> {
     let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
     let stem = stem.strip_suffix(".fixed").unwrap_or(stem);
     let dest = out_dir.join(format!("{stem}.{label}.md"));
-    std::fs::copy(&input, &dest)
-        .map_err(|e| ExecError::Step(format!("copy {} -> {}: {e}", input.display(), dest.display())))?;
+    std::fs::copy(&input, &dest).map_err(|e| {
+        ExecError::Step(format!(
+            "copy {} -> {}: {e}",
+            input.display(),
+            dest.display()
+        ))
+    })?;
     Ok(InvokeResult {
         primary_output: req.input.clone(),
         outputs: BTreeMap::new(),
@@ -2029,7 +2058,11 @@ fn run_cmd_capture(bin: &Path, args: &[String], req: &InvokeRequest) -> Result<S
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let detail = stderr.trim();
-        let detail = if detail.is_empty() { stdout.trim() } else { detail };
+        let detail = if detail.is_empty() {
+            stdout.trim()
+        } else {
+            detail
+        };
         return Err(ExecError::Step(format!(
             "{} exited {}: {detail}",
             bin.display(),
@@ -2342,7 +2375,8 @@ mod tests {
         ];
         sort_turns_chronologically(&mut turns, &mix);
         assert_eq!(
-            turns[0].speaker, "Владимир",
+            turns[0].speaker,
+            "Владимир",
             "short reply anchors earlier in the mix than the question; got {:?}",
             turns.iter().map(|t| t.speaker.as_str()).collect::<Vec<_>>()
         );
@@ -2360,8 +2394,7 @@ mod tests {
             speaker: "room".into(),
             start_sec: 0.0,
             end_sec: 20.0,
-            text: "Первый пункт повестки закрыт. Переходим ко второму пункту повестки."
-                .into(),
+            text: "Первый пункт повестки закрыт. Переходим ко второму пункту повестки.".into(),
         }];
         let mut turns = vec![
             crate::meeting_artifact::MeetingTurn {
@@ -2379,7 +2412,8 @@ mod tests {
         ];
         sort_turns_chronologically(&mut turns, &mix);
         assert_eq!(
-            turns[0].speaker, "Владимир",
+            turns[0].speaker,
+            "Владимир",
             "mix-window anchor should override drifted raw start_sec; got {:?}",
             turns.iter().map(|t| t.speaker.as_str()).collect::<Vec<_>>()
         );
@@ -2417,7 +2451,8 @@ mod tests {
         let fn_ = mix_anchor(&turns[1], &mix);
         sort_turns_chronologically(&mut turns, &mix);
         assert_eq!(
-            turns[0].speaker, "Владимир",
+            turns[0].speaker,
+            "Владимир",
             "anchors fv={fv:?} fn={fn_:?}; got {:?}",
             turns.iter().map(|t| t.speaker.as_str()).collect::<Vec<_>>()
         );
@@ -2425,13 +2460,11 @@ mod tests {
 
     #[test]
     fn earliest_needle_finds_onset_in_mix() {
-        let hay = normalize_compare(
-            "оченьхорошо спасибо что спасибо ты знаешь о чём я что мы увиделись",
-        );
+        let hay =
+            normalize_compare("оченьхорошо спасибо что спасибо ты знаешь о чём я что мы увиделись");
         let vlad = normalize_compare("спасибо что что мы увиделись");
-        let nik = normalize_compare(
-            "ну что спасибо ты знаешь о чём я что мы увиделись отличная версия",
-        );
+        let nik =
+            normalize_compare("ну что спасибо ты знаешь о чём я что мы увиделись отличная версия");
         let v = earliest_needle_in_hay(&vlad, &hay).unwrap();
         let n = earliest_needle_in_hay(&nik, &hay).unwrap();
         assert!(v < n, "vlad onset спасибо should precede nik; v={v} n={n}");
@@ -2642,7 +2675,11 @@ mod tests {
             end_sec: 1.0,
             text: "x".repeat(250),
         }];
-        scrub_mix_branch_labels(&mut turns, &participants, &["Владимир".into(), "Николай".into()]);
+        scrub_mix_branch_labels(
+            &mut turns,
+            &participants,
+            &["Владимир".into(), "Николай".into()],
+        );
         assert_eq!(turns[0].speaker, "Николай");
     }
 

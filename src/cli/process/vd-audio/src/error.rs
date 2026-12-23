@@ -15,26 +15,25 @@ pub enum AudioError {
 impl AudioError {
     pub fn exit_code(&self) -> i32 {
         match self {
-            Self::Usage(_) => 2,
+            Self::Usage(_) | Self::Ambiguous(_) => 2,
             Self::RuntimeUnreachable(_) => 4,
-            Self::JobFailed(_) => 1,
+            Self::JobFailed(_) | Self::Other(_) => 1,
             Self::NoMediaFiles(_) => 3,
-            Self::Ambiguous(_) => 2,
-            Self::Other(_) => 1,
         }
     }
 }
 
 impl fmt::Display for AudioError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Usage(msg) => write!(f, "{}", msg),
-            Self::RuntimeUnreachable(msg) => write!(f, "{}", msg),
-            Self::JobFailed(msg) => write!(f, "{}", msg),
-            Self::NoMediaFiles(msg) => write!(f, "{}", msg),
-            Self::Ambiguous(msg) => write!(f, "{}", msg),
-            Self::Other(msg) => write!(f, "{}", msg),
-        }
+        let msg = match self {
+            Self::Usage(msg)
+            | Self::RuntimeUnreachable(msg)
+            | Self::JobFailed(msg)
+            | Self::NoMediaFiles(msg)
+            | Self::Ambiguous(msg)
+            | Self::Other(msg) => msg,
+        };
+        write!(f, "{msg}")
     }
 }
 

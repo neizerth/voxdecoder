@@ -52,14 +52,7 @@ fn dry_run_json_combination() {
 #[test]
 fn asr_model_device_flags() {
     let args = Cli::try_parse_from([
-        "vd-audio",
-        "--asr",
-        "gigaam",
-        "--model",
-        "v3",
-        "--device",
-        "metal",
-        "test.wav",
+        "vd-audio", "--asr", "gigaam", "--model", "v3", "--device", "metal", "test.wav",
     ])
     .unwrap();
     assert_eq!(args.asr, Some("gigaam".to_string()));

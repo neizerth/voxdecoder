@@ -43,7 +43,7 @@ mod tests {
         };
 
         let args2 = DefaultJobArgs {
-            audio: audio_path.clone(),
+            audio: audio_path,
             engine: TranscribeEngine::Gigaam,
             model: None,
             device: None,
@@ -94,8 +94,16 @@ mod tests {
         let audio1 = temp.path().join("test1.wav");
         let audio2 = temp.path().join("test2.wav");
 
-        fs::write(&audio1, b"RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x02").unwrap();
-        fs::write(&audio2, b"RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x03").unwrap(); // Different byte
+        fs::write(
+            &audio1,
+            b"RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x02",
+        )
+        .unwrap();
+        fs::write(
+            &audio2,
+            b"RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x03",
+        )
+        .unwrap(); // Different byte
 
         let args1 = DefaultJobArgs {
             audio: audio1,

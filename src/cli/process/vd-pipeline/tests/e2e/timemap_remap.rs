@@ -63,16 +63,39 @@ fn run_segments(models_root: &Path, audio_src: &Path, stem: &str, speed: Option<
     let dir = TempDir::new().unwrap();
     let audio_name = format!("{stem}.mp3");
     fs::copy(audio_src, dir.path().join(&audio_name)).unwrap();
+    let job = write_job(dir.path(), &audio_name, speed);
 
+    let cfg = dir.path().join("config.toml");
+    let mut cmd = bin();
+    with_isolation(&mut cmd, &cfg);
+    cmd.env("VD_GIGAAM_MODELS_DIR", models_root);
+    cmd.env("PATH", path_with_pipeline_siblings());
+    cmd.arg(&job)
+        .arg("-q")
+        .timeout(std::time::Duration::from_mins(30))
+        .assert()
+        .success();
+
+    segment_end(dir.path(), speed)
+}
+
+fn write_job(dir: &Path, audio_name: &str, speed: Option<f64>) -> std::path::PathBuf {
     let device_line = if gigaam_supports_metal() {
         "      device: metal\n"
     } else {
         ""
     };
-
-    let preprocess_block = if let Some(factor) = speed {
-        format!(
-            r#"  - use: preprocess
+    let preprocess_block = speed.map_or_else(
+        || {
+            r"  - use: transcribe
+    id: transcript
+    output: transcript.txt
+"
+            .to_string()
+        },
+        |factor| {
+            format!(
+                r"  - use: preprocess
     id: prepared
     output: prepared.wav
     options:
@@ -88,21 +111,15 @@ fn run_segments(models_root: &Path, audio_src: &Path, stem: &str, speed: Option<
     id: transcript
     input: prepared
     output: transcript.txt
-"#
-        )
-    } else {
-        r#"  - use: transcribe
-    id: transcript
-    output: transcript.txt
-"#
-        .to_string()
-    };
-
-    let job = dir.path().join("job.yaml");
+"
+            )
+        },
+    );
+    let job = dir.join("job.yaml");
     fs::write(
         &job,
         format!(
-            r#"version: 1
+            r"version: 1
 working_dir: {wd}
 input:
   audio: {audio_name}
@@ -113,24 +130,16 @@ steps:
 {device_line}      overwrite: true
       segments: true
       word_timestamps: true
-"#,
-            wd = dir.path().display(),
+",
+            wd = dir.display(),
         ),
     )
     .unwrap();
+    job
+}
 
-    let cfg = dir.path().join("config.toml");
-    let mut cmd = bin();
-    with_isolation(&mut cmd, &cfg);
-    cmd.env("VD_GIGAAM_MODELS_DIR", models_root);
-    cmd.env("PATH", path_with_pipeline_siblings());
-    cmd.arg(&job)
-        .arg("-q")
-        .timeout(std::time::Duration::from_secs(1800))
-        .assert()
-        .success();
-
-    let seg_path = dir.path().join("transcript.segments.json");
+fn segment_end(dir: &Path, speed: Option<f64>) -> f64 {
+    let seg_path = dir.join("transcript.segments.json");
     assert!(
         seg_path.is_file(),
         "missing segments {}",
@@ -138,7 +147,7 @@ steps:
     );
 
     if speed.is_some() {
-        let tm = dir.path().join("prepared.timemap.json");
+        let tm = dir.join("prepared.timemap.json");
         assert!(tm.is_file(), "missing TimeMap {}", tm.display());
     }
 
@@ -147,7 +156,7 @@ steps:
     let end = v["segments"][0]["end"].as_f64().expect("segment end");
     eprintln!(
         "  speed={speed:?} segments_end={end:.3} words={}",
-        v["words"].as_array().map(|a| a.len()).unwrap_or(0)
+        v["words"].as_array().map(std::vec::Vec::len).unwrap_or(0)
     );
     end
 }

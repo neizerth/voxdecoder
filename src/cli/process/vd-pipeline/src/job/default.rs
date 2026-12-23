@@ -67,7 +67,7 @@ pub fn is_video_path(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
+            .map(str::to_ascii_lowercase)
             .as_deref(),
         Some("mp4" | "mkv" | "mov" | "webm" | "avi" | "m4v" | "mpeg" | "mpg" | "flv" | "wmv")
     )
@@ -105,15 +105,60 @@ pub fn default_preprocess_filters(input: &Path, speed: Option<f64>) -> (String, 
 ///
 /// Pipeline is static: preprocess → transcribe → prepare-context → fix-*.
 pub fn default_job(args: &DefaultJobArgs) -> Job {
-    let (provider, filters) = default_preprocess_filters(&args.audio, args.speed);
+    let mut steps: Vec<WorkflowNode> = vec![
+        Step {
+            id: Some("prepared".into()),
+            options: default_preprocess_opts(args),
+            ..Step::new(Capability::Preprocess)
+        }
+        .into(),
+        Step {
+            id: Some("transcript".into()),
+            input: Some("prepared".into()),
+            options: default_transcribe_opts(args),
+            ..Step::new(Capability::Transcribe)
+        }
+        .into(),
+    ];
 
+    steps.push(Step::new(Capability::PrepareContext).into());
+    push_default_fix_steps(&mut steps, args.overwrite);
+    let resources = push_default_optional_steps(&mut steps, args);
+
+    Job {
+        version: 1,
+        id: None,
+        name: None,
+        working_dir: args.working_dir.clone(),
+        input: JobInput {
+            audio: Some(args.audio.clone()),
+        },
+        context: JobContext {
+            docs: args.docs.clone(),
+            assets: None,
+        },
+        output: JobOutput {
+            dir: args.output_dir.clone(),
+        },
+        continue_on_error: args.continue_on_error,
+        max_parallel: None,
+        resources,
+        steps,
+    }
+}
+
+fn default_preprocess_opts(args: &DefaultJobArgs) -> BTreeMap<String, ArgValue> {
+    let (provider, filters) = default_preprocess_filters(&args.audio, args.speed);
     let mut preprocess_opts = BTreeMap::new();
     preprocess_opts.insert("provider".into(), ArgValue::String(provider));
     preprocess_opts.insert("filters".into(), ArgValue::List(filters));
     if args.overwrite {
         preprocess_opts.insert("overwrite".into(), ArgValue::Bool(true));
     }
+    preprocess_opts
+}
 
+fn default_transcribe_opts(args: &DefaultJobArgs) -> BTreeMap<String, ArgValue> {
     let mut options = BTreeMap::new();
     options.insert(
         "engine".into(),
@@ -132,64 +177,21 @@ pub fn default_job(args: &DefaultJobArgs) -> Job {
     if args.overwrite {
         options.insert("overwrite".into(), ArgValue::Bool(true));
     }
+    options
+}
 
-    let mut steps: Vec<WorkflowNode> = vec![
-        Step {
-            id: Some("prepared".into()),
-            options: preprocess_opts,
-            ..Step::new(Capability::Preprocess)
-        }
-        .into(),
-        Step {
-            id: Some("transcript".into()),
-            input: Some("prepared".into()),
-            options,
-            ..Step::new(Capability::Transcribe)
-        }
-        .into(),
-    ];
-
-    steps.push(Step::new(Capability::PrepareContext).into());
-
-    steps.push(
-        Step {
-            input: Some("transcript".into()),
-            options: overwrite_opts(args.overwrite),
-            ..Step::new(Capability::FixCasing)
-        }
-        .into(),
-    );
-    steps.push(
-        Step {
-            options: overwrite_opts(args.overwrite),
-            ..Step::new(Capability::FixAsr)
-        }
-        .into(),
-    );
-    steps.push(
-        Step {
-            options: overwrite_opts(args.overwrite),
-            ..Step::new(Capability::FixDisfluency)
-        }
-        .into(),
-    );
-    steps.push(
-        Step {
-            options: overwrite_opts(args.overwrite),
-            ..Step::new(Capability::FixTerms)
-        }
-        .into(),
-    );
-    steps.push(
-        Step {
-            options: overwrite_opts(args.overwrite),
-            ..Step::new(Capability::FixLayout)
-        }
-        .into(),
-    );
-
+fn push_default_optional_steps(
+    steps: &mut Vec<WorkflowNode>,
+    args: &DefaultJobArgs,
+) -> BTreeMap<String, u32> {
     if args.raw_copy_enabled {
-        steps.push(Step { options: snapshot_opts("raw"), ..Step::new(Capability::SnapshotOutput) }.into());
+        steps.push(
+            Step {
+                options: snapshot_opts("raw"),
+                ..Step::new(Capability::SnapshotOutput)
+            }
+            .into(),
+        );
     }
 
     let mut resources = BTreeMap::new();
@@ -215,7 +217,13 @@ pub fn default_job(args: &DefaultJobArgs) -> Job {
             .into(),
         );
         resources.insert("llm".into(), 1);
-        steps.push(Step { options: snapshot_opts("ai"), ..Step::new(Capability::SnapshotOutput) }.into());
+        steps.push(
+            Step {
+                options: snapshot_opts("ai"),
+                ..Step::new(Capability::SnapshotOutput)
+            }
+            .into(),
+        );
     }
     if args.cloud_postprocess {
         steps.push(
@@ -228,26 +236,31 @@ pub fn default_job(args: &DefaultJobArgs) -> Job {
         );
         resources.insert("cloud_llm".into(), 1);
     }
+    resources
+}
 
-    Job {
-        version: 1,
-        id: None,
-        name: None,
-        working_dir: args.working_dir.clone(),
-        input: JobInput {
-            audio: Some(args.audio.clone()),
-        },
-        context: JobContext {
-            docs: args.docs.clone(),
-            assets: None,
-        },
-        output: JobOutput {
-            dir: args.output_dir.clone(),
-        },
-        continue_on_error: args.continue_on_error,
-        max_parallel: None,
-        resources,
-        steps,
+fn push_default_fix_steps(steps: &mut Vec<WorkflowNode>, overwrite: bool) {
+    steps.push(
+        Step {
+            input: Some("transcript".into()),
+            options: overwrite_opts(overwrite),
+            ..Step::new(Capability::FixCasing)
+        }
+        .into(),
+    );
+    for capability in [
+        Capability::FixAsr,
+        Capability::FixDisfluency,
+        Capability::FixTerms,
+        Capability::FixLayout,
+    ] {
+        steps.push(
+            Step {
+                options: overwrite_opts(overwrite),
+                ..Step::new(capability)
+            }
+            .into(),
+        );
     }
 }
 

@@ -1,8 +1,8 @@
 //! Input classification: single vs. meeting vs. batch (I3), interactive confirmation (I5).
 
+use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use serde_json::{json, Value};
 use vd_classify::is_media_file;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,8 +14,10 @@ pub enum Decision {
     Ambiguous,
 }
 
-/// One input to process: a local file, or a remote URL (`vd-url`-importable — YouTube, direct
-/// media links, etc.) that `vd-srv` resolves server-side. Never mix the two representations
+/// One input to process: a local file or a remote URL.
+///
+/// Remote URLs are `vd-url`-importable (YouTube, direct media links, etc.)
+/// and resolved server-side by `vd-srv`. Never mix the two representations
 /// in one JSON field — the wire shape is `{"path": ...}` XOR `{"url": ...}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MediaRef {
@@ -39,11 +41,12 @@ impl MediaRef {
     }
 }
 
-/// Collect media inputs from paths/URLs or scan cwd. Local files are always returned as
-/// absolute, canonicalized paths — `vd-srv` runs as a long-lived daemon with its own
-/// (unrelated) working directory, so a relative path submitted from here would resolve
-/// against the wrong base on the server side. URLs pass through unchanged (nothing to
-/// canonicalize; resolution happens server-side).
+/// Collect media inputs from paths/URLs or scan cwd.
+///
+/// Local files are always returned as absolute, canonicalized paths.
+/// `vd-srv` is a long-lived daemon with its own working directory, so a
+/// relative path submitted from here would resolve against the wrong base.
+/// URLs pass through unchanged; resolution happens server-side.
 pub fn collect_media_files(paths: &[PathBuf]) -> Result<Vec<MediaRef>, String> {
     let refs = if paths.is_empty() {
         scan_cwd()?.into_iter().map(MediaRef::Path).collect()
@@ -103,7 +106,7 @@ fn scan_cwd() -> Result<Vec<PathBuf>, String> {
                 }
             }
         }
-        Err(e) => return Err(format!("scan cwd: {}", e)),
+        Err(e) => return Err(format!("scan cwd: {e}")),
     }
     files.sort();
     if files.is_empty() {
@@ -114,11 +117,7 @@ fn scan_cwd() -> Result<Vec<PathBuf>, String> {
 }
 
 /// Decide single/meeting/batch from file count and flags.
-pub fn decide(
-    file_count: usize,
-    meeting_flag: bool,
-    batch_flag: bool,
-) -> Result<Decision, String> {
+pub fn decide(file_count: usize, meeting_flag: bool, batch_flag: bool) -> Result<Decision, String> {
     if meeting_flag && batch_flag {
         return Err("--meeting and --batch are mutually exclusive".into());
     }
@@ -145,7 +144,10 @@ pub fn prompt_for_decision<R: BufRead, W: Write>(
     input: &mut R,
     output: &mut W,
 ) -> Result<Decision, String> {
-    let options = ["Meeting (merge as participants)", "Batch (independent per-file)"];
+    let options = [
+        "Meeting (merge as participants)",
+        "Batch (independent per-file)",
+    ];
     match vd_cli::choose(
         "Multiple files detected. Process as one meeting or individually?",
         &options,
@@ -158,15 +160,15 @@ pub fn prompt_for_decision<R: BufRead, W: Write>(
         Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => {
             Err("ambiguous inputs — pass --meeting or --batch".into())
         }
-        Err(vd_cli::ChooseError::Invalid(s)) => Err(format!("invalid choice: {}", s)),
+        Err(vd_cli::ChooseError::Invalid(s)) => Err(format!("invalid choice: {s}")),
     }
 }
 
 /// Render gender for display: `Male` / `Female` / `Unknown` — never Rust's `Some(...)` wrapper.
 fn format_gender(gender: Option<vd_classify::Gender>, guessed: bool) -> String {
     match gender {
-        Some(g) if guessed => format!("{:?} (guessed, please confirm)", g),
-        Some(g) => format!("{:?}", g),
+        Some(g) if guessed => format!("{g:?} (guessed, please confirm)"),
+        Some(g) => format!("{g:?}"),
         None => "Unknown".to_string(),
     }
 }
@@ -232,7 +234,7 @@ pub fn classify_and_confirm_inputs<R: BufRead, W: Write>(
 
         loop {
             let summary = match role {
-                vd_classify::Role::Room => format!("Role: {:?}, Name: {}", role, name),
+                vd_classify::Role::Room => format!("Role: {role:?}, Name: {name}"),
                 vd_classify::Role::Participant => format!(
                     "Role: {:?}, Name: {}, Gender: {}",
                     role,
@@ -240,16 +242,14 @@ pub fn classify_and_confirm_inputs<R: BufRead, W: Write>(
                     format_gender(gender, gender_guessed)
                 ),
             };
-            let prompt = format!("{}:\n  {}", path_display, summary);
+            let prompt = format!("{path_display}:\n  {summary}");
             let options = ["Accept", "Edit", "Drop"];
 
             let choice = match vd_cli::choose(&prompt, &options, Some(0), input, output) {
                 Ok(i) => i,
                 // Never treat a closed/aborted stream as consent — drop rather than accept.
                 Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => 2,
-                Err(vd_cli::ChooseError::Invalid(s)) => {
-                    return Err(format!("invalid choice: {s}"))
-                }
+                Err(vd_cli::ChooseError::Invalid(s)) => return Err(format!("invalid choice: {s}")),
             };
 
             match choice {
@@ -285,10 +285,14 @@ pub fn classify_and_confirm_inputs<R: BufRead, W: Write>(
                     if input.read_line(&mut edit_line).is_err() {
                         return Err("read stdin failed".into());
                     }
-                    if let Err(e) =
-                        apply_edit(edit_line.trim(), &mut role, &mut name, &mut gender, &mut gender_guessed)
-                    {
-                        writeln!(output, "  parse error: {}", e).ok();
+                    if let Err(e) = apply_edit(
+                        edit_line.trim(),
+                        &mut role,
+                        &mut name,
+                        &mut gender,
+                        &mut gender_guessed,
+                    ) {
+                        writeln!(output, "  parse error: {e}").ok();
                     }
                     // Loop back and re-show the (possibly edited) summary for confirmation.
                 }
@@ -323,16 +327,17 @@ mod tests {
         // Pass a relative-looking path (relative to cwd via a symlink-free absolute join is
         // hard to fake portably, so instead assert canonicalize actually ran: result must be
         // absolute and equal to the canonical form of what we passed in).
-        let result = collect_media_files(&[file_path.clone()]).unwrap();
+        let result = collect_media_files(std::slice::from_ref(&file_path)).unwrap();
         assert_eq!(result.len(), 1);
         let path = result[0].as_path().expect("path variant");
-        assert!(path.is_absolute(), "{:?}", path);
+        assert!(path.is_absolute(), "{path:?}");
         assert_eq!(path, &std::fs::canonicalize(&file_path).unwrap());
     }
 
     #[test]
     fn collect_media_files_accepts_a_url() {
-        let result = collect_media_files(&[PathBuf::from("https://example.com/audio.mp3")]).unwrap();
+        let result =
+            collect_media_files(&[PathBuf::from("https://example.com/audio.mp3")]).unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -346,11 +351,9 @@ mod tests {
         let file_path = dir.path().join("test.wav");
         std::fs::write(&file_path, b"").unwrap();
 
-        let result = collect_media_files(&[
-            PathBuf::from("https://example.com/audio.mp3"),
-            file_path.clone(),
-        ])
-        .unwrap();
+        let result =
+            collect_media_files(&[PathBuf::from("https://example.com/audio.mp3"), file_path])
+                .unwrap();
         assert_eq!(result.len(), 2);
         assert!(matches!(result[0], MediaRef::Url(_)));
         assert!(matches!(result[1], MediaRef::Path(_)));
@@ -604,7 +607,10 @@ mod tests {
 
     #[test]
     fn format_gender_confident_has_no_some_or_note() {
-        assert_eq!(format_gender(Some(vd_classify::Gender::Male), false), "Male");
+        assert_eq!(
+            format_gender(Some(vd_classify::Gender::Male), false),
+            "Male"
+        );
     }
 
     #[test]

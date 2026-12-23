@@ -2,9 +2,9 @@
 
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
-use std::time::Instant;
 #[cfg(test)]
 use std::time::Duration;
+use std::time::Instant;
 use vd_progress::{Progress, ProgressEvent, ProgressMode};
 
 /// Resolve CLI `--progress` / `--quiet` into a mode.
@@ -18,28 +18,22 @@ pub fn resolve_mode(progress: &str, quiet: bool) -> ProgressMode {
 /// Fingerprint of status fields we render — skip emit when unchanged.
 pub fn status_fingerprint(record: &Value) -> String {
     let label = display_label(record);
-    let job_status = record
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let job_status = record.get("status").and_then(|v| v.as_str()).unwrap_or("");
     let percent = record
         .get("progress")
-        .and_then(|v| v.as_u64())
+        .and_then(serde_json::Value::as_u64)
         .unwrap_or(0);
     let processed = record
         .get("processed")
-        .and_then(|v| v.as_u64())
+        .and_then(serde_json::Value::as_u64)
         .map(|n| n.to_string())
         .unwrap_or_default();
     let total = record
         .get("total")
-        .and_then(|v| v.as_u64())
+        .and_then(serde_json::Value::as_u64)
         .map(|n| n.to_string())
         .unwrap_or_default();
-    let unit = record
-        .get("unit")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let unit = record.get("unit").and_then(|v| v.as_str()).unwrap_or("");
     format!("{job_status}|{label}|{percent}|{processed}|{total}|{unit}")
 }
 
@@ -55,10 +49,7 @@ pub fn status_fingerprint(record: &Value) -> String {
 /// Parallel preprocess is hidden when ASR/fix/etc. is also running — user
 /// cares about the work with visible counters, not ffmpeg pad in the background.
 pub fn display_label(record: &Value) -> String {
-    let job_status = record
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let job_status = record.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if job_status == "queued" {
         return "queued · waiting for worker".into();
     }
@@ -87,10 +78,7 @@ fn speaker_labels(record: &Value) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     out.insert("room".into(), "Room".into());
 
-    let Some(steps) = record
-        .pointer("/job/steps")
-        .and_then(|v| v.as_array())
-    else {
+    let Some(steps) = record.pointer("/job/steps").and_then(|v| v.as_array()) else {
         return out;
     };
 
@@ -148,10 +136,7 @@ fn running_nodes(record: &Value) -> Vec<RunningNode<'_>> {
             }
             Some(RunningNode {
                 id: n.get("id")?.as_str()?,
-                capability: n
-                    .get("capability")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(""),
+                capability: n.get("capability").and_then(|v| v.as_str()).unwrap_or(""),
             })
         })
         .collect()
@@ -161,7 +146,9 @@ fn running_nodes(record: &Value) -> Vec<RunningNode<'_>> {
 /// something with user-visible progress (ASR / fix / diarize / merge) is also up.
 fn running_nodes_for_display(record: &Value) -> Vec<RunningNode<'_>> {
     let running = running_nodes(record);
-    let has_primary = running.iter().any(|n| !is_background_capability(n.capability));
+    let has_primary = running
+        .iter()
+        .any(|n| !is_background_capability(n.capability));
     if has_primary {
         running
             .into_iter()
@@ -219,10 +206,9 @@ fn subject_label(node_id: &str, labels: &BTreeMap<String, String>) -> String {
 
 fn title_case_slug(slug: &str) -> String {
     let mut chars = slug.chars();
-    match chars.next() {
-        None => String::new(),
-        Some(f) => f.to_uppercase().collect::<String>() + chars.as_str(),
-    }
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    })
 }
 
 fn capability_verb(capability: &str) -> Option<&'static str> {
@@ -255,24 +241,24 @@ fn humanize_phase(phase: &str) -> &str {
 /// Runtime `progress` is pipeline-remapped (step base+span), so a mid-ASR phase can
 /// sit at 1% while chunks are already 140/310. Counters are the truth for the current phase.
 pub fn display_percent(record: &Value) -> Option<u8> {
-    let job_status = record
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let job_status = record.get("status").and_then(|v| v.as_str()).unwrap_or("");
     let phase = display_label(record);
     if matches!(job_status, "queued") || phase.starts_with("starting") {
         return None;
     }
-    let processed = record.get("processed").and_then(|v| v.as_u64());
-    let total = record.get("total").and_then(|v| v.as_u64());
+    let processed = record.get("processed").and_then(serde_json::Value::as_u64);
+    let total = record.get("total").and_then(serde_json::Value::as_u64);
     if let (Some(p), Some(t)) = (processed, total) {
         if t > 0 {
-            return Some(((p * 100) / t).min(100) as u8);
+            return p
+                .checked_mul(100)
+                .and_then(|n| n.checked_div(t))
+                .map(|n| n.min(100) as u8);
         }
     }
     record
         .get("progress")
-        .and_then(|v| v.as_u64())
+        .and_then(serde_json::Value::as_u64)
         .map(|p| p.min(100) as u8)
 }
 
@@ -296,10 +282,7 @@ pub fn file_progress(record: &Value) -> Option<(usize, usize)> {
     } else {
         done.min(total)
     };
-    let job_status = record
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let job_status = record.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if job_status == "queued" {
         return None;
     }
@@ -354,11 +337,10 @@ fn branch_complete(record: &Value, branch: &str) -> bool {
         return false;
     }
     // Prefer terminal leaf `{branch}.text` when present.
-    if let Some(text) = nodes.iter().find(|n| {
-        n.get("id")
-            .and_then(|v| v.as_str())
-            == Some(&format!("{branch}.text"))
-    }) {
+    if let Some(text) = nodes
+        .iter()
+        .find(|n| n.get("id").and_then(|v| v.as_str()) == Some(&format!("{branch}.text")))
+    {
         return text.get("status").and_then(|v| v.as_str()) == Some("completed");
     }
     nodes
@@ -374,16 +356,9 @@ fn branch_has_primary_running(record: &Value, branch: &str) -> bool {
 
 /// Full text progress line:
 /// `1/3 transcribing Room · 12% (segment 40/310) ~12m left`
-pub fn format_progress_line(
-    record: &Value,
-    elapsed_secs: u64,
-    eta: Option<&str>,
-) -> String {
+pub fn format_progress_line(record: &Value, elapsed_secs: u64, eta: Option<&str>) -> String {
     let label = display_label(record);
-    let job_status = record
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let job_status = record.get("status").and_then(|v| v.as_str()).unwrap_or("");
 
     let mut out = String::new();
     if let Some((i, n)) = file_progress(record) {
@@ -402,8 +377,8 @@ pub fn format_progress_line(
         out.push_str(&format!(" · {pct}%"));
     }
 
-    let processed = record.get("processed").and_then(|v| v.as_u64());
-    let total = record.get("total").and_then(|v| v.as_u64());
+    let processed = record.get("processed").and_then(serde_json::Value::as_u64);
+    let total = record.get("total").and_then(serde_json::Value::as_u64);
     let unit = record.get("unit").and_then(|v| v.as_str());
     match (unit, processed, total) {
         (Some("chunk"), Some(p), Some(t)) => {
@@ -549,7 +524,7 @@ impl EtaTracker {
     #[cfg(test)]
     fn push_sample_for_test(&mut self, age: Duration, processed: u64) {
         self.samples
-            .push_back((Instant::now() - age, processed));
+            .push_back((Instant::now().checked_sub(age).unwrap(), processed));
         while self.samples.len() > ETA_WINDOW_SAMPLES {
             self.samples.pop_front();
         }

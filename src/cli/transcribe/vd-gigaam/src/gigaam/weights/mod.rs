@@ -28,6 +28,10 @@ pub enum WeightsError {
     },
     #[error("convert failed: {0}")]
     Convert(String),
+    #[error("converted SafeTensors missing for {name} at {path}")]
+    MissingConverted { name: String, path: PathBuf },
+    #[error("unpack failed: {0}")]
+    Unpack(String),
     #[error("bad model card: {0}")]
     Card(String),
     #[error(transparent)]

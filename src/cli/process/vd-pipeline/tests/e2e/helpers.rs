@@ -114,7 +114,7 @@ pub fn word_coverage(expected: &str, got: &str) -> f64 {
 
 pub fn normalize_words(s: &str) -> Vec<String> {
     s.chars()
-        .flat_map(|c| c.to_lowercase())
+        .flat_map(char::to_lowercase)
         .map(|c| if c == 'ё' { 'е' } else { c })
         .map(|c| {
             if c.is_alphanumeric() || c.is_whitespace() {

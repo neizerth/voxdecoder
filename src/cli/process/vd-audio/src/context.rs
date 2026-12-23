@@ -41,13 +41,7 @@ pub fn prompt_context_choice<R: BufRead, W: Write>(
     }
 
     let top_options = ["Skip", "Use default", "Choose..."];
-    let top_choice = match vd_cli::choose(
-        "Use a context?",
-        &top_options,
-        Some(0),
-        input,
-        output,
-    ) {
+    let top_choice = match vd_cli::choose("Use a context?", &top_options, Some(0), input, output) {
         Ok(n) => n,
         Err(vd_cli::ChooseError::Eof | vd_cli::ChooseError::Aborted) => return Ok(Vec::new()),
         Err(vd_cli::ChooseError::Invalid(s)) => return Err(format!("invalid choice: {s}")),
@@ -66,11 +60,11 @@ pub fn prompt_context_choice<R: BufRead, W: Write>(
     Ok(vec![contexts[picked].slug.clone()])
 }
 
-/// Resolve `--context` names (+ optional `--docs`) into the single `docs`
-/// path to send with the Runtime request. Returns `Ok(None)` only when
-/// `names` is empty and `cli_docs` is `None` — callers should fall back to
-/// the existing autodiscovery-driven `resolve_docs_path` in that case, not
-/// call this function at all.
+/// Resolve `--context` names into the Runtime `docs` path.
+///
+/// Optional `--docs` is layered on top. Returns `Ok(None)` only when
+/// `names` is empty and `cli_docs` is `None`. Callers should then fall back
+/// to autodiscovery via `resolve_docs_path`, not call this function.
 pub fn resolve_context_docs(
     names: &[String],
     cli_docs: Option<&PathBuf>,
@@ -100,7 +94,10 @@ mod tests {
         let mut output = Vec::new();
         let got = prompt_context_choice(Some(dir.path()), false, &mut input, &mut output).unwrap();
         assert!(got.is_empty());
-        assert!(output.is_empty(), "step must not print anything when there's nothing to choose");
+        assert!(
+            output.is_empty(),
+            "step must not print anything when there's nothing to choose"
+        );
     }
 
     #[test]
@@ -119,7 +116,9 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("terms.yml"),
-            format!("version: 1\nentries:\n  - canonical: {canonical}\n    variants: [{variant}]\n"),
+            format!(
+                "version: 1\nentries:\n  - canonical: {canonical}\n    variants: [{variant}]\n"
+            ),
         )
         .unwrap();
         vd_context::Manifest::new(name).write(&dir).unwrap();
@@ -146,6 +145,9 @@ mod tests {
     fn unknown_context_errors_clearly() {
         let dir = TempDir::new().unwrap();
         let err = resolve_context_docs(&["nope".to_string()], None, Some(dir.path())).unwrap_err();
-        assert!(err.contains("nope"), "error should name the missing context: {err}");
+        assert!(
+            err.contains("nope"),
+            "error should name the missing context: {err}"
+        );
     }
 }

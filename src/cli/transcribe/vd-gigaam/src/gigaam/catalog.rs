@@ -2,6 +2,10 @@
 
 pub const CDN_BASE: &str = "https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM";
 
+/// Default host for published converted SafeTensors bundles.
+pub const WEIGHTS_BASE: &str =
+    "https://github.com/neizerth/voxdecoder/releases/download/gigaam-weights";
+
 pub const CATALOG: &[&str] = &[
     "v3_e2e_rnnt",
     "v3_e2e_ctc",
@@ -63,7 +67,7 @@ pub const INSTALL_HELP: &str = concat!(
     "  v1_ctc         ctc   ASR\n",
     "\n",
     "Aliases: rnnt→v2_rnnt, ctc→v2_ctc, e2e_rnnt→v3_e2e_rnnt, e2e_ctc→v3_e2e_ctc\n",
-    "Runtime today: CTC after convert. RNNT can be installed; inference TBD.\n",
+    "Runtime today: CTC from published converted weights. RNNT can be installed; inference TBD.\n",
     "\n",
     "Examples:\n",
     "  vd-gigaam install v3_e2e_ctc\n",
@@ -71,7 +75,6 @@ pub const INSTALL_HELP: &str = concat!(
     "  vd-gigaam install --all\n",
     "  vd-gigaam list --all"
 );
-
 
 pub fn ckpt_url(name: &str) -> String {
     let n = resolve_model_name(name);
@@ -81,6 +84,54 @@ pub fn ckpt_url(name: &str) -> String {
 pub fn tokenizer_url(name: &str) -> String {
     let n = resolve_model_name(name);
     format!("{CDN_BASE}/{n}_tokenizer.model")
+}
+
+/// Weights base URL: `VD_GIGAAM_WEIGHTS_BASE` or [`WEIGHTS_BASE`].
+pub fn weights_base() -> String {
+    std::env::var("VD_GIGAAM_WEIGHTS_BASE").map_or_else(
+        |_| WEIGHTS_BASE.to_string(),
+        |v| {
+            let t = v.trim().trim_end_matches('/');
+            if t.is_empty() {
+                WEIGHTS_BASE.to_string()
+            } else {
+                t.to_string()
+            }
+        },
+    )
+}
+
+pub fn bundle_filename(name: &str) -> String {
+    format!("gigaam-{}-safetensors.tar.zst", resolve_model_name(name))
+}
+
+/// Previous published gzip name, kept as an install fallback.
+pub fn bundle_filename_gz(name: &str) -> String {
+    format!("gigaam-{}-safetensors.tar.gz", resolve_model_name(name))
+}
+
+pub fn bundle_url(name: &str) -> String {
+    format!("{}/{}", weights_base(), bundle_filename(name))
+}
+
+pub fn bundle_url_gz(name: &str) -> String {
+    format!("{}/{}", weights_base(), bundle_filename_gz(name))
+}
+
+/// SHA-256 of the published `tar.zst` for catalog models that have a bundle.
+pub fn bundle_sha256(name: &str) -> Option<&'static str> {
+    match resolve_model_name(name) {
+        "v3_e2e_ctc" => Some("eaa2f5153b6a46ebcd6364da6f65e57fd9ff9ef2284bcf85c00e306c6d061008"),
+        _ => None,
+    }
+}
+
+/// SHA-256 of the previous published `tar.gz` fallback bundle.
+pub fn bundle_sha256_gz(name: &str) -> Option<&'static str> {
+    match resolve_model_name(name) {
+        "v3_e2e_ctc" => Some("05003766471db687c5e5f6f93f451d6ff7fe80bf3e39ed746833465ce95e96f7"),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

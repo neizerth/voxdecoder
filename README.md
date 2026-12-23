@@ -10,14 +10,7 @@ License: [MIT](LICENSE)
 
 This repo is its own [Claude Code plugin marketplace](.claude-plugin/marketplace.json) — one plugin (`voxdecoder`) bundling the `vd-audio`/`vd-meeting` skills and the `vd-mcp` gateway.
 
-**Prerequisite — build the Runtime first** (the plugin mechanism registers skills/MCP config, it does not compile anything):
-
-```bash
-git clone <this repo>
-cd voxdecoder
-cargo build --release --workspace
-vdctl up   # starts vd-srv; see docs/adr/0018-vd-audio-unified-runtime-entrypoint.md
-```
+**Prerequisite — install or build the Runtime first** (the plugin mechanism registers skills/MCP config, it does not compile anything). User install: [Install](#install). From source: [docs/build.md](docs/build.md).
 
 Then, in Claude Code:
 
@@ -231,12 +224,43 @@ Overview: [src/crates/](src/crates/).
 
 ---
 
+## Install
+
+Unix (Termux, Linux, macOS):
+
+```bash
+curl -fsSL https://github.com/neizerth/voxdecoder/releases/latest/download/install.sh | bash
+```
+
+Termux may need `pkg install -y curl` first.
+
+Windows:
+
+```powershell
+irm https://github.com/neizerth/voxdecoder/releases/latest/download/install.ps1 | iex
+```
+
+The installer picks the matching lite CLI archive, verifies SHA-256, puts binaries on the user path, installs `ffmpeg` when a package manager can, and runs a model wizard. Default catalog model is GigaAM `v3_e2e_ctc`. Models download separately. CLI archives do not contain weights. GigaAM bundles stay on the `gigaam-weights` Release tag as `gigaam-{name}-safetensors.tar.zst`.
+
+Linux with an NVIDIA GPU gets the CUDA archive. Other Linux hosts get the CPU archive. A CPU `vd-gigaam` rejects `--device cuda`.
+
+```bash
+vd-gigaam install v3_e2e_ctc
+vd-gigaam run -i meeting.ogg
+vd-pipeline --help
+```
+
+Build from source: [docs/build.md](docs/build.md).
+
+---
+
 ## Layout
 
 | Path | Role |
 |------|------|
 | [`docs/adr/`](docs/adr/) | Platform ADRs / RFCs |
 | [`docs/runtime.md`](docs/runtime.md) | Runtime Environment + container images |
+| [`docs/build.md`](docs/build.md) | Clone, compile, test, and release packing |
 | [`docs/input-source.md`](docs/input-source.md) | Shared `InputSource` (`path` \| `uri` \| `artifact` \| `blob`) |
 | [`docs/adr/0002-build-and-container-strategy.md`](docs/adr/0002-build-and-container-strategy.md) | Native vs Docker builds, backends, matrix |
 | [`Dockerfile`](Dockerfile) | One build → `runtime` / `mcp` targets |
@@ -247,39 +271,4 @@ Overview: [src/crates/](src/crates/).
 
 ---
 
-## Build / test
-
-Toolchain + linters: see [src/cli/transcribe/vd-gigaam/RUST.md](src/cli/transcribe/vd-gigaam/RUST.md).
-
-After clone: `npm install` (runs `prepare` → lefthook install).
-
-| Script | What it does |
-|--------|----------------|
-| `npm test` | All crate/CLI tests via [`scripts/test.sh`](scripts/test.sh) |
-| `npm run build` | Release Runtime set ([`scripts/build.sh`](scripts/build.sh); Metal on macOS — [ADR 0002](docs/adr/0002-build-and-container-strategy.md)). Sweeps `target/` untouched ≥14d first (`cargo-sweep` if installed; else incremental-only). `VD_SWEEP=0` / `--no-sweep` to skip. |
-| `npm run build:cpu` | Same set, CPU features only (matches Docker) |
-| `./scripts/test.sh vd-pipeline` | `cargo test -p vd-pipeline` (also `vd-gigaam`, `crates`, `vd-assets`, `vd-fix-*`, …) |
-| `npm run build:vd-*` | Single release binary → `target/release/vd-*` |
-| `npm run install:vd-*` | `cargo install` into `~/.cargo/bin` |
-| `npm run lint:rust` | `cargo fmt --check` + `clippy -D warnings` |
-
-```bash
-npm test
-npm run build                 # Runtime set (Metal on macOS; CPU elsewhere)
-npm run build:cpu             # same packages, CPU only (Docker parity)
-npm run build:vd-gigaam       # gigaam alone + Metal feature
-npm run build:vd-pipeline
-npm run build:vd-preprocess
-npm run build:vd-postprocess
-npm run build:vd-assets
-npm run build:vd-fix-casing
-npm run build:vd-fix-asr
-npm run build:vd-fix-terms
-
-vd-pipeline --help
-vd-preprocess --help
-vd-gigaam --help
-vd-assets --help
-```
-
-Hooks ([lefthook.yml](lefthook.yml)): `commit-msg` → commitlint; `pre-commit` → `npm test`.
+Build, test, and release packing: [docs/build.md](docs/build.md).

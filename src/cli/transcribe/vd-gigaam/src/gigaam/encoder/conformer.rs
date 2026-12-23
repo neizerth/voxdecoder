@@ -142,49 +142,47 @@ impl RotaryMha {
 
     /// GigaAM order: reshape to heads → RoPE on q/k → project Q/K/V → attention.
     fn forward(&self, x: &Tensor, cos: &Tensor, sin: &Tensor) -> CandleResult<Tensor> {
-        let (b, t, _d) = x.dims3()?;
-        // View as [B, T, H, Dh], apply RoPE to copies used as pre-proj q/k.
-        let x_heads = x.reshape((b, t, self.n_heads, self.head_dim))?;
-        let q_rope = apply_rope_on_heads(&x_heads, cos, sin)?;
-        let k_rope = apply_rope_on_heads(&x_heads, cos, sin)?;
-        // Metal matmul rejects non-contiguous views after reshape/transpose.
-        let q_in = q_rope
-            .reshape((b, t, self.n_heads * self.head_dim))?
+        let (batch, time, _dim) = x.dims3()?;
+        let x_heads = x.reshape((batch, time, self.n_heads, self.head_dim))?;
+        let query_rope = apply_rope_on_heads(&x_heads, cos, sin)?;
+        let key_rope = apply_rope_on_heads(&x_heads, cos, sin)?;
+        let query_in = query_rope
+            .reshape((batch, time, self.n_heads * self.head_dim))?
             .contiguous()?;
-        let k_in = k_rope
-            .reshape((b, t, self.n_heads * self.head_dim))?
+        let key_in = key_rope
+            .reshape((batch, time, self.n_heads * self.head_dim))?
             .contiguous()?;
 
-        let q = self.linear_q.forward(&q_in)?;
-        let k = self.linear_k.forward(&k_in)?;
-        let v = self.linear_v.forward(x)?;
+        let query = self.linear_q.forward(&query_in)?;
+        let key = self.linear_k.forward(&key_in)?;
+        let value = self.linear_v.forward(x)?;
 
-        let q = q
-            .reshape((b, t, self.n_heads, self.head_dim))?
-            .transpose(1, 2)?
-            .contiguous()?; // [B,H,T,Dh]
-        let k = k
-            .reshape((b, t, self.n_heads, self.head_dim))?
+        let query = query
+            .reshape((batch, time, self.n_heads, self.head_dim))?
             .transpose(1, 2)?
             .contiguous()?;
-        let v = v
-            .reshape((b, t, self.n_heads, self.head_dim))?
+        let key = key
+            .reshape((batch, time, self.n_heads, self.head_dim))?
+            .transpose(1, 2)?
+            .contiguous()?;
+        let value = value
+            .reshape((batch, time, self.n_heads, self.head_dim))?
             .transpose(1, 2)?
             .contiguous()?;
 
         let scale = (self.head_dim as f64).sqrt();
-        let att = q.matmul(&k.transpose(D::Minus1, D::Minus2)?.contiguous()?)?;
+        let att = query.matmul(&key.transpose(D::Minus1, D::Minus2)?.contiguous()?)?;
         let att = (att / scale)?;
         let att = candle_nn::ops::softmax_last_dim(&att)?;
-        let out = att.matmul(&v)?; // [B,H,T,Dh]
-        let out = out
-            .transpose(1, 2)?
-            .contiguous()?
-            .reshape((b, t, self.n_heads * self.head_dim))?;
+        let out = att.matmul(&value)?;
+        let out = out.transpose(1, 2)?.contiguous()?.reshape((
+            batch,
+            time,
+            self.n_heads * self.head_dim,
+        ))?;
         self.linear_out.forward(&out)
     }
 }
-
 struct ConformerLayer {
     norm_ff1: LayerNorm,
     ff1: FeedForward,
@@ -276,12 +274,14 @@ impl Subsampling {
     }
 
     fn out_len(&self, len: usize) -> usize {
-        let add_pad = 2 * ((self.kernel - 1) / 2) as i64 - self.kernel as i64;
-        let mut l = len as i64;
+        let kernel = i64::try_from(self.kernel).unwrap_or(i64::MAX);
+        let add_pad = 2 * ((kernel - 1) / 2) - kernel;
+        let stride = i64::try_from(self.stride).unwrap_or(1).max(1);
+        let mut remaining = i64::try_from(len).unwrap_or(i64::MAX);
         for _ in 0..self.stages {
-            l = (l + add_pad) / self.stride as i64 + 1;
+            remaining = (remaining + add_pad) / stride + 1;
         }
-        l.max(0) as usize
+        usize::try_from(remaining.max(0)).unwrap_or(0)
     }
 
     fn forward(&self, x: &Tensor) -> CandleResult<Tensor> {

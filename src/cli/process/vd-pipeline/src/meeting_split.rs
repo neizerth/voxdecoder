@@ -7,11 +7,9 @@
 //! Algorithm:
 //! 1. Atomize each mix turn (`—` / `–`, then `!`/`?` sentence cuts).
 //! 2. Per mix window, build word queues from overlapping participant turns.
-//! 3. Walk atoms in order; claim a prefix of the best-matching speaker queue
-//!    (participant wording stays source of truth).
+//! 3. Walk atoms in order; claim a prefix of the best-matching speaker queue.
 //! 4. Emit claimed sub-turns with times interpolated along the mix window.
 //! 5. Flush leftover queue words as trailing turns.
-
 use crate::meeting_artifact::MeetingTurn;
 
 /// Minimum normalized alphanumeric chars for a mix atom to be considered.
@@ -23,10 +21,7 @@ const MIN_CLAIM_WORDS: usize = 1;
 
 /// Split participant turns using mix dialogue order. No-op when mix is empty
 /// or fewer than two participant speakers are present.
-pub fn split_turns_by_mix(
-    participants: &[MeetingTurn],
-    mix: &[MeetingTurn],
-) -> Vec<MeetingTurn> {
+pub fn split_turns_by_mix(participants: &[MeetingTurn], mix: &[MeetingTurn]) -> Vec<MeetingTurn> {
     let speakers: std::collections::BTreeSet<&str> =
         participants.iter().map(|t| t.speaker.as_str()).collect();
     if mix.is_empty() || speakers.len() < 2 {
@@ -51,9 +46,7 @@ pub fn split_turns_by_mix(
         let idxs: Vec<usize> = assignment
             .iter()
             .enumerate()
-            .filter(|(pi, assigned)| {
-                **assigned == Some(mi) && !consumed[*pi]
-            })
+            .filter(|(pi, assigned)| **assigned == Some(mi) && !consumed[*pi])
             .map(|(pi, _)| pi)
             .collect();
 
@@ -75,8 +68,7 @@ pub fn split_turns_by_mix(
             search_from = atom_pos.saturating_add(atom.chars().count());
             let (t0, t1) = interpolate_time(mix_turn, atom_pos, atom.chars().count(), mix_len);
 
-            let Some((qi, claim_words, score)) =
-                best_claim(&queues, atom, last_speaker.as_deref())
+            let Some((qi, claim_words, score)) = best_claim(&queues, atom, last_speaker.as_deref())
             else {
                 continue;
             };
@@ -335,7 +327,10 @@ fn claim_prefix(queue: &[Word], atom: &[Word]) -> Option<(usize, f64)> {
     }
 
     // If head doesn't match, try: drop leading queue fillers ("ну","так","а") once.
-    if best.as_ref().map(|(_, s, _)| *s < MIN_CLAIM_SCORE).unwrap_or(true)
+    if best
+        .as_ref()
+        .map(|(_, s, _)| *s < MIN_CLAIM_SCORE)
+        .unwrap_or(true)
         && queue.len() > 1
         && is_filler(&queue[0].norm)
     {
@@ -350,7 +345,11 @@ fn claim_prefix(queue: &[Word], atom: &[Word]) -> Option<(usize, f64)> {
     // Mix often embroiders («очень-очень хорошо») while the participant track
     // starts at the content word («хорошо»). Align queue head to the first
     // atom word it matches, then cover the atom suffix from there.
-    if best.as_ref().map(|(_, s, _)| *s < MIN_CLAIM_SCORE).unwrap_or(true) {
+    if best
+        .as_ref()
+        .map(|(_, s, _)| *s < MIN_CLAIM_SCORE)
+        .unwrap_or(true)
+    {
         if let Some(ai) = atom
             .iter()
             .position(|a| words_close(&queue[0].norm, &a.norm))
@@ -373,7 +372,8 @@ fn claim_prefix(queue: &[Word], atom: &[Word]) -> Option<(usize, f64)> {
         }
     }
 
-    best.map(|(n, s, _)| (n, s)).filter(|(_, s)| *s >= MIN_CLAIM_SCORE)
+    best.map(|(n, s, _)| (n, s))
+        .filter(|(_, s)| *s >= MIN_CLAIM_SCORE)
 }
 
 fn is_filler(norm: &str) -> bool {
@@ -614,12 +614,14 @@ fn join_orig(words: &[Word]) -> String {
 fn normalize_len(text: &str) -> usize {
     text.chars().filter(|c| c.is_alphanumeric()).count()
 }
-
 #[cfg(test)]
-mod tests {
+#[path = "meeting_split_straddle.rs"]
+mod straddle;
+#[cfg(test)]
+pub(super) mod tests {
     use super::*;
 
-    fn turn(speaker: &str, start: f64, end: f64, text: &str) -> MeetingTurn {
+    pub(super) fn turn(speaker: &str, start: f64, end: f64, text: &str) -> MeetingTurn {
         MeetingTurn {
             speaker: speaker.into(),
             start_sec: start,
@@ -630,128 +632,17 @@ mod tests {
 
     #[test]
     fn atomize_splits_emdash_and_exclaim() {
-        let atoms = atomize_mix_text(
-            "— Очень-очень хорошо! Спасибо!— Что, спасибо? Ты знаешь о чём я?",
-        );
+        let atoms =
+            atomize_mix_text("— Очень-очень хорошо! Спасибо!— Что, спасибо? Ты знаешь о чём я?");
         assert!(
             atoms.iter().any(|a| a.contains("Спасибо")),
             "expected Спасибо atom, got {atoms:?}"
         );
         assert!(
-            atoms.iter().any(|a| a.contains("Что, спасибо") || a.contains("знаешь")),
+            atoms
+                .iter()
+                .any(|a| a.contains("Что, спасибо") || a.contains("знаешь")),
             "expected Nikolai question atom, got {atoms:?}"
-        );
-    }
-
-    #[test]
-    fn straddling_vlad_turn_interleaves_spasibo_exchange() {
-        // Real shape from coaching meeting: Vladimir's «Спасибо. Чтото мы
-        // увиделись?» straddles two ~20s mix windows. It must attach to the
-        // second window (greater overlap) so mix order can interleave:
-        //   Николай: …хорошо!
-        //   Владимир: Спасибо.
-        //   Николай: Что, спасибо? Ты знаешь о чём я?
-        //   Владимир: …увиделись
-        //   Николай: Что мы увиделись. Отличная версия…
-        let mix = vec![
-            turn(
-                "room",
-                0.0,
-                19.76,
-                "Николай, привет! Привет, привет, привет! О, ты выздоровел. Видно меня? Да, видно.",
-            ),
-            turn(
-                "room",
-                19.92,
-                39.96,
-                "очень-очень хорошо! Спасибо. Что, спасибо? Ты знаешь о чём я?то мы увиделись. — Что мы увиделись. Отличная версия, да, и это тоже хорошо.",
-            ),
-        ];
-        let participants = vec![
-            turn(
-                "Владимир",
-                0.0,
-                22.0,
-                "Николай, привет! О, ты выздоровел! Привет, привет. Да, отлично.",
-            ),
-            turn("Владимир", 18.0, 42.0, "Спасибо. Чтото мы увиделись?"),
-            turn(
-                "Николай",
-                0.0,
-                18.16,
-                "Привет, привет, привет. Тебя слышать и видеть. Видно меня? Да, видно. Ну, отлично. Так, очень-очень",
-            ),
-            turn(
-                "Николай",
-                18.52,
-                38.72,
-                "хорошо! Что, спасибо? Ты знаешь, о чём я? Что мы увиделись? Отличная версия, да, и это тоже хорошо.",
-            ),
-        ];
-        let out = split_turns_by_mix(&participants, &mix);
-
-        // Restrict to the exchange region (mix window 2 claims).
-        let exchange: Vec<&MeetingTurn> = out
-            .iter()
-            .filter(|t| t.start_sec >= 19.0 || t.text.to_lowercase().contains("спасибо")
-                || t.text.to_lowercase().contains("увиделись")
-                || t.text.to_lowercase().contains("отличная")
-                || t.text.to_lowercase().contains("хорошо"))
-            .collect();
-
-        let vlad_spasibo = out.iter().position(|t| {
-            t.speaker == "Владимир"
-                && t.text.to_lowercase().contains("спасибо")
-                && !t.text.to_lowercase().contains("увиделись")
-        });
-        let nik_question = out.iter().position(|t| {
-            t.speaker == "Николай" && t.text.to_lowercase().contains("знаешь")
-        });
-        let vlad_echo = out.iter().position(|t| {
-            t.speaker == "Владимир" && t.text.to_lowercase().contains("увиделись")
-        });
-        let nik_confirm = out.iter().position(|t| {
-            t.speaker == "Николай"
-                && t.text.to_lowercase().contains("увиделись")
-                && (t.text.to_lowercase().contains("отличная")
-                    || t.text.to_lowercase().contains("что мы"))
-        });
-
-        let speakers: Vec<&str> = out.iter().map(|t| t.speaker.as_str()).collect();
-        let texts: Vec<&str> = out.iter().map(|t| t.text.as_str()).collect();
-        assert!(
-            vlad_spasibo.is_some(),
-            "expected short Владимир «Спасибо»; exchange={exchange:?} all texts={texts:?}"
-        );
-        assert!(
-            nik_question.is_some(),
-            "expected Николай «знаешь»; texts={texts:?}"
-        );
-        assert!(
-            vlad_echo.is_some(),
-            "expected Владимир «увиделись»; texts={texts:?}"
-        );
-        let vs = vlad_spasibo.unwrap();
-        let nq = nik_question.unwrap();
-        assert!(
-            vs < nq,
-            "Владимир Спасибо before Николай знаешь; speakers={speakers:?} texts={texts:?}"
-        );
-        if let (Some(ve), Some(nc)) = (vlad_echo, nik_confirm) {
-            assert!(
-                nq < ve && ve < nc,
-                "order: nik question < vlad echo < nik confirm; speakers={speakers:?} texts={texts:?}"
-            );
-        } else if let Some(ve) = vlad_echo {
-            assert!(
-                nq < ve,
-                "nik question before vlad echo; speakers={speakers:?} texts={texts:?}"
-            );
-        }
-        assert!(
-            out[vs].text.chars().count() < 25,
-            "«Спасибо» must stay short, got {:?}",
-            out[vs].text
         );
     }
 
@@ -761,7 +652,9 @@ mod tests {
             "очень-очень хорошо! Спасибо. Что, спасибо? Ты знаешь о чём я?то мы увиделись. — Что мы увиделись.",
         );
         assert!(
-            atoms.iter().any(|a| a.trim() == "Спасибо" || a.contains("Спасибо")),
+            atoms
+                .iter()
+                .any(|a| a.trim() == "Спасибо" || a.contains("Спасибо")),
             "atoms={atoms:?}"
         );
         assert!(
@@ -800,8 +693,7 @@ mod tests {
         let nik_idx = out
             .iter()
             .position(|t| {
-                t.speaker == "Николай"
-                    && (t.text.contains("знаешь") || t.text.contains("спасибо"))
+                t.speaker == "Николай" && (t.text.contains("знаешь") || t.text.contains("спасибо"))
             })
             .expect("nik question");
         assert!(
@@ -815,12 +707,12 @@ mod tests {
             out[vlad_idx].text
         );
         // Echo / clarification should land mid-window, not only as a flush tail.
-        let vlad_echo = out.iter().position(|t| {
-            t.speaker == "Владимир" && t.text.to_lowercase().contains("увиделись")
-        });
-        let nik_version = out.iter().position(|t| {
-            t.speaker == "Николай" && t.text.to_lowercase().contains("отличная")
-        });
+        let vlad_echo = out
+            .iter()
+            .position(|t| t.speaker == "Владимир" && t.text.to_lowercase().contains("увиделись"));
+        let nik_version = out
+            .iter()
+            .position(|t| t.speaker == "Николай" && t.text.to_lowercase().contains("отличная"));
         if let (Some(ve), Some(nv)) = (vlad_echo, nik_version) {
             assert!(
                 ve < nv,
@@ -920,9 +812,9 @@ mod tests {
             .filter(|t| t.speaker == "Николай")
             .map(|t| t.text.chars().count())
             .sum();
-        let vlad_coach = out.iter().any(|t| {
-            t.speaker == "Владимир" && t.text.to_lowercase().contains("якорен")
-        });
+        let vlad_coach = out
+            .iter()
+            .any(|t| t.speaker == "Владимир" && t.text.to_lowercase().contains("якорен"));
         assert!(
             nik_chars >= 40,
             "Николай monologue must survive sole-speaker window; out={out:?}"
