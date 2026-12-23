@@ -13,6 +13,8 @@ context: |
   Default project assets directory is .voxdecoder/ (md/ + terms.yml).
   Override with $VD_PROJECT_DIR or VD_PROJECT_DIR= in .voxdecoder/env or .env.
 
+  Read openspec/specs/master/spec.md first. It is the system map and points at
+  the capability spec that owns each contract.
   openspec/specs/ is the behavioral source of truth, translated from existing materials
   (cli.md, README core rules, docs/runtime.md, docs/input-source.md, docs/adr, skills).
   Specs must stay in exact correspondence with those materials.
@@ -27,14 +29,21 @@ context: |
 
 rules:
   specs:
-    - One observable SHALL or MUST per requirement. Requirement description stays under 500 characters.
+    - One observable SHALL or MUST per requirement. Requirement description
+      stays under 500 characters.
     - Every requirement has at least one #### Scenario with **WHEN** and **THEN**.
-    - Do not drop a decision-table row, exit code, stated guarantee, or specified error from the source material.
-    - Do not add implementation steps, crate-internal names, or behavior the materials do not state.
+    - Do not drop a decision-table row, exit code, stated guarantee, or
+      specified error from the source material.
+    - Do not add implementation steps, crate-internal names, or behavior the
+      materials do not state.
   proposal:
     - Name capability paths exactly as they exist under openspec/specs/.
-    - A change that does not change behavior sets skip_specs true. Do not invent a requirement to satisfy validation.
+    - A change that does not change behavior sets skip_specs true. Do not invent
+      a requirement to satisfy validation.
   design:
     - Design records how. It does not restate or silently change the spec.
   tasks:
-    - Every task maps to a requirement or a design decision already written in the change.
+    - Every task maps to a requirement or a design decision already written in
+      the change.
+githubCopilot:
+  cloudAgent: false
